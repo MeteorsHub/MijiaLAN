@@ -1,0 +1,15 @@
+# Upstream files we change, and the most lines (added + deleted) each may differ by.
+# check_upstream.sh fails for any other upstream file, and when a file grows past its limit.
+Package.swift 26
+README.md 6
+scripts/build_app.sh 2
+Sources/MijiaLAN/DeviceCapabilities.swift 4
+Sources/MijiaLAN/LANMiotAPI.swift 5
+Sources/MijiaLAN/LegacyMiio.swift 6
+Sources/MijiaLANApp/AppModel.swift 2
+Sources/MijiaLANApp/ControlCenterDetail.swift 4
+Sources/MijiaLANApp/ControlCenterSettings.swift 4
+Sources/MijiaLANApp/ControlCenterStyle.swift 1
+Sources/MijiaLANApp/DevSnapshot.swift 1
+Sources/MijiaLANApp/PanelSession.swift 2
+Sources/MijiaLANApp/PanelView.swift 4

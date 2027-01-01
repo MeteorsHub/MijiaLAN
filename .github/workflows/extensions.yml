@@ -1,0 +1,45 @@
+name: Extensions
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  upstream-changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch --no-tags https://github.com/iPocket-APP/MijiaLAN.git main:refs/remotes/upstream/main
+      - run: scripts/extensions/check_upstream.sh
+  matter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: MatterBridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: MatterBridge/package-lock.json
+      - run: npm ci
+      - run: npm test
+  swift:
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --disable-keychain --product MijiaLANApp --force-resolved-versions
+      - name: Run each test target in its own process
+        run: |
+          for suite in MijiaExtensionsTests MijiaLANTests MijiaHomeKitBridgeTests MijiaLANAppTests; do
+            swift test --disable-keychain --force-resolved-versions --filter "$suite"
+          done

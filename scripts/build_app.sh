@@ -9,7 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="${1:-release}"
-MINIMUM_MACOS=12.0
+MINIMUM_MACOS="${MIJIALAN_MINIMUM_MACOS:-12.0}"
 BUNDLE_IDENTIFIER="com.mijialan.MijiaLAN"
 VERSION="${MIJIALAN_VERSION:-$(python3 "$ROOT/scripts/release_metadata.py" version)}"
 BUILD_NUMBER="${MIJIALAN_BUILD_NUMBER:-$(python3 "$ROOT/scripts/release_metadata.py" build-number)}"

@@ -1,5 +1,7 @@
 # MijiaLAN · 米家局域网桥
 
+> 本仓库在上游 [iPocket-APP/MijiaLAN](https://github.com/iPocket-APP/MijiaLAN) 之上增加了 **Matter 桥接**和个别设备适配，需要 macOS 15。见 [扩展说明](docs/extensions/README.md)。以下为上游文档。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 12+](https://img.shields.io/badge/macOS-12%2B%20Universal-black)](https://github.com/iPocket-APP/MijiaLAN/releases/latest)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138.svg)](Package.swift)
