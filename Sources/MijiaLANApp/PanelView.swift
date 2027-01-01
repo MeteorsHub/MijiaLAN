@@ -442,6 +442,8 @@ private struct PanelPage: View {
             detailHeader(title: L10n.tr("导入米家设备", "Import Mijia Devices"), backTitle: L10n.tr("设置", "Settings"), backRoute: .settings) { EmptyView() }
         case .settingsManualAdd:
             detailHeader(title: L10n.tr("手动添加设备", "Add Device Manually"), backTitle: L10n.tr("设置", "Settings"), backRoute: .settings) { EmptyView() }
+        case .settingsExtensions:
+            detailHeader(title: L10n.tr("扩展", "Extensions"), backTitle: L10n.tr("设置", "Settings"), backRoute: .settings) { EmptyView() }
         }
     }
 
@@ -503,6 +505,8 @@ private struct PanelPage: View {
                 .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
         case .settingsManualAdd:
             SettingsManualDevice(model: model, draft: session.manual)
+        case .settingsExtensions:
+            ExtensionSettingsPage(host: model.extensions)
         }
     }
 

@@ -119,6 +119,7 @@ final class AppModel: ObservableObject {
 
     let store: HomeStore
     let bridge: HomeKitBridgeController
+    let extensions: ExtensionHost
     let setupGuideProgress: SetupGuideProgress
     let opensSetupGuideOnLaunch: Bool
     private let appDefaults: UserDefaults
@@ -200,6 +201,7 @@ final class AppModel: ObservableObject {
         self.api = api
         let controller = DeviceController(api: api, config: { box.value })
         devices = controller
+        extensions = ExtensionHost(controller: controller, defaults: bridgeDefaults, ephemeral: ephemeral) { box.value.devices }
         let provider = CapabilityHomeProvider(controller: controller)
         store = HomeStore(provider: provider, defaultsSuiteName: defaultsSuite)
         bridge = HomeKitBridgeController(vault: HomeKitBridgeVault(

@@ -32,6 +32,10 @@ struct ControlCenterSettings: View {
 
             Divider()
 
+            ExtensionSettingsEntry { navigate(.settingsExtensions) }
+
+            Divider()
+
             SettingsSection(L10n.tr("设备接入", "Device Setup")) {
                 SettingsGroup {
                     SettingsNavigationRow(L10n.tr("米家设备", "Mijia Devices"), symbol: "externaldrive", value: L10n.tr("已导入 \(model.config.devices.count) 台", "\(model.config.devices.count) imported")) {

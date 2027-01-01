@@ -34,6 +34,7 @@ enum DevSnapshot {
             case "settings-devices": .settingsDevices
             case "settings-import": .settingsImport
             case "settings-manual": .settingsManualAdd
+            case "settings-extensions": .settingsExtensions
             default: .device($0)
             }
         } ?? .home

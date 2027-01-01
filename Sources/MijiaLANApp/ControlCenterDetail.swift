@@ -17,7 +17,9 @@ struct ControlCenterDeviceDetail: View {
                 if let readings = PurifierReadings(snapshot) {
                     PurifierReadingsCard(readings: readings)
                 }
-                if snapshot.schema.category == "air-conditioner" {
+                if let controls = ExtensionHost.deviceControls(snapshot, controller: devices) {
+                    controls
+                } else if snapshot.schema.category == "air-conditioner" {
                     AirConditionerControl(snapshot: snapshot, working: working, perform: run)
                     Text(L10n.tr("家庭中的当前温度使用设定温度占位，此设备没有实测室温读数。", "Home uses the target temperature as a placeholder for the current temperature. This device does not report measured room temperature."))
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
