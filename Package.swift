@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "MijiaLAN",
     platforms: [
-        .macOS(.v12)
+        .macOS(.v15)
     ],
     products: [
         .library(name: "MijiaLAN", targets: ["MijiaLAN"]),
@@ -44,9 +44,26 @@ let package = Package(
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        // Ours: see docs/extensions/README.md.
+        .target(
+            name: "MijiaExtensions",
+            dependencies: ["MijiaLAN", .product(name: "MijiaCore", package: "MenuBarMijia")],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "MijiaExtensionsTests",
+            dependencies: [
+                .product(name: "MijiaSupport", package: "MijiaSupport"),
+                "MijiaExtensions", "MijiaLAN",
+                .product(name: "MijiaCore", package: "MenuBarMijia")
+            ],
+            resources: [.process("Fixtures")],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .executableTarget(
             name: "MijiaLANApp",
             dependencies: [
+                "MijiaExtensions",
                 .product(name: "MijiaSupport", package: "MijiaSupport"),
                 "MijiaLAN",
                 "MijiaHomeKitBridge",
