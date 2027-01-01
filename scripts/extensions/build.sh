@@ -6,6 +6,10 @@
 #
 # The trial app has its own identifier and runs with MIJIALAN_EPHEMERAL=1: secrets and Matter storage are temporary,
 # so it never touches the installed app's Keychain item, settings or pairings.
+#
+# Signs with this Mac's Apple Development certificate when there is one: macOS ties Keychain access to its team, so
+# updates do not ask again. A self-signed certificate does not help. That signature carries the owner's Apple ID;
+# build anything you give to others with MIJIALAN_SIGN_IDENTITY=- (ad hoc).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CONFIG=release; TRIAL=0
@@ -16,7 +20,11 @@ for ARG in "$@"; do
         *) echo "Unknown argument: $ARG" >&2; exit 1 ;;
     esac
 done
-SIGN_IDENTITY="${MIJIALAN_SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${MIJIALAN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Apple Development: / && !found++ { print $2 }')}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+    SIGN_IDENTITY=-
+    echo "No valid Apple Development certificate: signing ad hoc, so macOS will ask for Keychain access after this update." >&2
+fi
 NAME=MijiaLAN; [[ "$TRIAL" == 1 ]] && NAME="MijiaLAN Trial"
 APP="$ROOT/build/extensions/$NAME.app"
 PLIST="$APP/Contents/Info.plist"

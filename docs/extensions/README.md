@@ -62,7 +62,16 @@ scripts/extensions/build.sh            # build/extensions/MijiaLAN.app，用于�
 scripts/extensions/build.sh --trial    # build/extensions/MijiaLAN Trial.app，独立标识，凭据与配对只在内存或临时目录
 ```
 
-脚本先运行上游的 `build_app.sh`，再加入 Matter 运行时，并去掉上游的自动更新源和诊断上传地址。设置 `MIJIALAN_SIGN_IDENTITY` 可使用固定签名证书，默认临时签名。
+脚本先运行上游的 `build_app.sh`，再加入 Matter 运行时，并去掉上游的自动更新源和诊断上传地址。
+
+### 签名
+
+脚本默认使用本机的 Apple Development 证书，没有时退回临时签名并给出提示。
+
+- 证书在 Xcode → 设置 → Accounts → Manage Certificates 里创建，免费 Apple ID 即可，一年到期后在同处续建。同一团队的编号不变，更新后不会再要求钥匙串授权。
+- 自制证书没有用：钥匙串对没有团队编号的 App 按每次构建的哈希授权。
+- 证书显示无效时，通常是缺少苹果的 WWDR G3 中间证书。
+- 签名里带有 Apple ID 邮箱。要发给别人的包用 `MIJIALAN_SIGN_IDENTITY=- scripts/extensions/build.sh` 构建。
 
 上游的 GitHub 工作流需要上游自己的构建机和发布密钥，在本仓库应停用，只用 `extensions.yml`。
 
