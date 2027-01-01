@@ -73,7 +73,7 @@ scripts/extensions/build.sh --trial    # build/extensions/MijiaLAN Trial.app，�
 - 证书显示无效时，通常是缺少苹果的 WWDR G3 中间证书。
 - 签名里带有 Apple ID 邮箱。要发给别人的包用 `MIJIALAN_SIGN_IDENTITY=- scripts/extensions/build.sh` 构建。
 
-上游的 GitHub 工作流需要上游自己的构建机和发布密钥，在本仓库应停用，只用 `extensions.yml`。
+上游的 GitHub 工作流需要上游自己的构建机和发布密钥，在本仓库应停用，只用 `extensions.yml`。其中 Swift 测试暂时只能手动运行：GitHub 还没有 Xcode 27 的机器，旧编译器编译不过。推送前请在自己的 Mac 上跑 Swift 测试。
 
 协议事实、设备映射和 Matter 结构的设计理由见 [技术说明](design-notes.md)。
 

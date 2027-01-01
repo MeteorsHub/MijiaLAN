@@ -32,7 +32,9 @@ jobs:
       - run: npm ci
       - run: npm test
   swift:
-    # Upstream builds with Xcode 27. Older, slower runners time out type-checking its slider code.
+    # Manual only: upstream builds with Xcode 27, which GitHub's runners do not offer yet, and older
+    # compilers time out or crash on the app's views. Until then run `swift test` on a Mac before pushing.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
