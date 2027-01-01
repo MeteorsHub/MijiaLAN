@@ -230,6 +230,7 @@ public struct LegacyMiioProfile: Sendable {
     /// `get_status`. Values are looked up by `Property.name` in the reply's first object.
     public var statusMethod: String?
     public var actions: [Action] = []
+    public var patch: LegacyPatch?
 
     public func property(siid: Int, piid: Int) -> Property? {
         properties.first { $0.siid == siid && $0.piid == piid }
@@ -384,6 +385,7 @@ public struct LegacyMiioProfile: Sendable {
     static let profiles: [String: LegacyMiioProfile] = [
         "lumi.acpartner.mcn02": acPartnerMcn02,
         "yeelink.light.lamp4": yeelightWhite,
+        "yeelink.light.ceiling20": DevicePatches.ceiling20Profile,
         "chuangmi.plug.m1": chuangmiPlug,
         "chuangmi.plug.m3": chuangmiPlug,
         "dmaker.airfresh.a1": dmakerAirFreshA1,
@@ -521,6 +523,7 @@ extension MiioClient {
         } else {
             var names: [String] = []
             for property in mapped where !names.contains(property.name) { names.append(property.name) }
+            names = profile.patch?.names(names) ?? names
             let size = profile.chunkSize ?? names.count
             for start in stride(from: 0, to: names.count, by: size) {
                 let chunk = Array(names[start..<min(start + size, names.count)])
@@ -528,6 +531,7 @@ extension MiioClient {
                 for (name, value) in zip(chunk, result.arrayValue ?? []) { raw[name] = value }
             }
         }
+        profile.patch?.normalize(&raw)
         var out: [MiotPropKey: JSONValue] = [:]
         for property in mapped {
             guard let legacy = raw[property.name], let value = property.miotValue(legacy) else { continue }
@@ -540,7 +544,7 @@ extension MiioClient {
     public func setProperties(_ writes: [MiotPropWrite], legacy profile: LegacyMiioProfile) async throws {
         for write in writes {
             guard let property = profile.property(siid: write.siid, piid: write.piid),
-                  let legacyCall = property.legacyCall(write.value) else {
+                  let legacyCall = profile.patch?.call(write) ?? property.legacyCall(write.value) else {
                 throw MiioError.unsupportedByLegacyDevice
             }
             let result = try await call(legacyCall.method, params: .array(legacyCall.params))

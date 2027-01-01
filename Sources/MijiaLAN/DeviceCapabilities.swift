@@ -104,8 +104,8 @@ public struct DeviceSchema: Codable, Equatable, Sendable {
     }
     /// Built-in models use their reviewed version. Other models use the archived public definition.
     public static func load(model: String, specType: String?, archive: DeviceSpecArchive = .standard) -> DeviceSchema? {
-        if let schema = bundled(model: model) { return schema }
-        return specType.flatMap(archive.schema(for:))
+        if let schema = bundled(model: model) { return DevicePatches.schema(schema, model: model) }
+        return DevicePatches.schema(specType.flatMap(archive.schema(for:)), model: model)
     }
     public static let bundledModels = [
         "dmaker.fan.p28", "zhimi.airpurifier.rma1", "yeelink.light.lamp4", "lumi.acpartner.mcn02",

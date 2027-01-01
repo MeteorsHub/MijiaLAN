@@ -233,7 +233,7 @@ public actor LANMiotAPI: MiCloudAPI {
                 let client = client(for: device)
                 let legacy = legacyProfile(for: device)
                 let extra = (companions[did] ?? []).filter { !requested.contains($0) }
-                let props = (keys + extra).map { (siid: $0.siid, piid: $0.piid) }
+                let props = (keys + extra).filter { DevicePatches.allows(model: device.model, siid: $0.siid, piid: $0.piid) }.map { (siid: $0.siid, piid: $0.piid) }
                 group.addTask {
                     let started = Date()
                     do {
@@ -271,6 +271,7 @@ public actor LANMiotAPI: MiCloudAPI {
     public func setProps(_ writes: [MiotPropWrite]) async throws {
         for (did, group) in Dictionary(grouping: writes, by: \.did) {
             let (device, client) = try client(forDid: did)
+            guard group.allSatisfy({ DevicePatches.allows(model: device.model, siid: $0.siid, piid: $0.piid) }) else { throw DeviceControlError.unsupported(device.model) }
             do {
                 if let legacy = legacyProfile(for: device) {
                     try await client.setProperties(group, legacy: legacy)
@@ -338,7 +339,7 @@ public actor LANMiotAPI: MiCloudAPI {
         do {
             let (device, client) = try client(forDid: did)
             endpoint = (device, client)
-            let props = readable.map { (siid: $0.siid, piid: $0.iid) }
+            let props = readable.filter { DevicePatches.allows(model: device.model, siid: $0.siid, piid: $0.iid) }.map { (siid: $0.siid, piid: $0.iid) }
             let readings: [MiotPropKey: DeviceReading]
             if let legacy = legacyProfile(for: device) {
                 let values = try await client.getProperties(did: did, props, legacy: legacy)
