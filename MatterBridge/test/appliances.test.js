@@ -34,6 +34,11 @@ test('new standard endpoints construct from cache, retain unknown positions and 
     assert.equal(f.bridge.endpoints.get(d.did).state.windowCovering.currentPositionLiftPercent100ths, 7100);
     assert.equal(f.bridge.endpoints.get(unknown.did).state.windowCovering.currentPositionLiftPercent100ths, null);
     assert.equal(f.bridge.endpoints.get(h.did).state.thermostat.occupiedHeatingSetpoint, 6500);
+    const unavailablePosition = { ...unknown, reachable: true };
+    await f.bridge.sync([d, h, unavailablePosition]);
+    const connected = f.bridge.endpoints.get(unknown.did);
+    assert.equal(connected.state.bridgedDeviceBasicInformation.reachable, true);
+    assert.equal(connected.state.windowCovering.currentPositionLiftPercent100ths, null);
     d.attributes.position = 100;
     await f.bridge.sync([d, h, unknown]);
     assert.equal(f.bridge.endpoints.get(d.did).state.windowCovering.currentPositionLiftPercent100ths, 0);
@@ -125,19 +130,21 @@ test('covering commands never invent current position and Stop bypasses an unfin
   } finally { movement.resolve(); await f.close(); }
 });
 
-test('Open/Close use native actions; a failed movement never fabricates a position or retries the write', async () => {
+test('Open/Close use native actions and accept intermediate readings while the covering moves', async () => {
   const current = curtain(), writes = [];
   let fail = false, failed = false;
   const f = await fixture([current], { async request(_method, params) {
     writes.push(params);
     if (fail) { failed = true; throw new Error('Unconfirmed native result'); }
-    current.attributes.position = params.property === 'open' ? 100 : 0;
+    current.attributes.position = params.property === 'open' ? 65 : 0;
+    current.attributes.movement = params.property === 'open' ? 1 : 0;
     return [structuredClone(current)];
   } });
   try {
     const endpoint = f.bridge.endpoints.get(current.did);
     await endpoint.act(agent => agent.get(WindowCoveringServer).upOrOpen());
-    await until(() => endpoint.state.windowCovering.currentPositionLiftPercent100ths === 0);
+    await until(() => endpoint.state.windowCovering.currentPositionLiftPercent100ths === 3500);
+    assert.equal(endpoint.state.windowCovering.operationalStatus.lift, 1);
     await endpoint.act(agent => agent.get(WindowCoveringServer).downOrClose());
     await until(() => endpoint.state.windowCovering.currentPositionLiftPercent100ths === 10000);
     assert.deepEqual(writes.map(w => [w.property, w.value]), [['open', true], ['close', true]]);

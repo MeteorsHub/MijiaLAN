@@ -56,7 +56,7 @@ struct CurtainNormalProfileTests {
         let time = NormalProfileClock(), network = NormalProfileTransport(clock: time), journal = DeviceEventLog(scope: .offlineTest)
         let d = device()
         let client = MiioClient(host: d.host, token: Data(repeating: 0, count: 16), transport: network, knownModel: d.model,
-            events: journal, time: .init(now: { time.now }))
+            events: journal, policy: .revised, time: .init(now: { time.now }))
         let session = CurtainControlSession(device: d, client: client, scheduler: CurtainRequestScheduler(clock: time.clock),
             clock: time.clock, isCurrent: { true }, journal: journal)
         _ = try await session.start()
@@ -78,7 +78,7 @@ struct CurtainNormalProfileTests {
         let time = NormalProfileClock(), network = NormalProfileTransport(clock: time), d = device()
         let journal = DeviceEventLog(scope: .offlineTest)
         let client = MiioClient(host: d.host, token: Data(repeating: 0, count: 16), transport: network,
-            knownModel: d.model, events: journal, time: .init(now: { time.now }))
+            knownModel: d.model, events: journal, policy: .revised, time: .init(now: { time.now }))
         let session = CurtainControlSession(device: d, client: client, scheduler: CurtainRequestScheduler(clock: time.clock),
             clock: time.clock, isCurrent: { true }, journal: journal, automaticRecovery: true)
         _ = try await session.poll()
@@ -100,7 +100,7 @@ struct CurtainNormalProfileTests {
     @Test("Legacy validation start/refresh/move keeps five-property preflight and unchanged two-property confirmation")
     func legacyValidation() async throws {
         let time = NormalProfileClock(), network = NormalProfileTransport(clock: time), d = device(), journal = DeviceEventLog(scope: .offlineTest)
-        let client = MiioClient(host: d.host, token: Data(repeating: 0, count: 16), transport: network, knownModel: d.model, events: journal, time: .init(now: { time.now }))
+        let client = MiioClient(host: d.host, token: Data(repeating: 0, count: 16), transport: network, knownModel: d.model, events: journal, policy: .revised, time: .init(now: { time.now }))
         let session = CurtainValidationSession(device: d, client: client, clock: time.clock)
         _ = try await session.start()
         for _ in 0..<48 { time.advance(.seconds(30)); _ = try await session.refresh() }
@@ -157,7 +157,7 @@ struct CurtainNormalProfileTests {
             return (reads, ports)
         }
         let d = device(host: "127.0.0.1"), journal = DeviceEventLog(scope: .offlineTest)
-        let client = MiioClient(host: d.host, token: token, port: server.localPort, knownModel: d.model, events: journal, expectedDeviceID: 123, time: .init(now: { time.now }))
+        let client = MiioClient(host: d.host, token: token, port: server.localPort, knownModel: d.model, events: journal, policy: .revised, expectedDeviceID: 123, time: .init(now: { time.now }))
         if legacy {
             let session = CurtainValidationSession(device: d, client: client, clock: time.clock)
             _ = try await session.start()

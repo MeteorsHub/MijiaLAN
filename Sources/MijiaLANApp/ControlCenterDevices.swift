@@ -39,7 +39,7 @@ struct ControlCenterDevices: View {
             }
             if !offline.isEmpty {
                 HStack(spacing: 4) {
-                    Text(offline.contains { $0.model == CurtainValidationSession.model } ? L10n.tr("未读取或未连接", "Not Read or Connected") : (offline.allSatisfy { model.health[$0.did]?.state == .unknown } ? L10n.tr("正在检测", "Checking") : L10n.tr("离线设备", "Offline Devices"))).fontWeight(.medium)
+                    Text(offline.allSatisfy { model.health[$0.did]?.state == .unknown } ? L10n.tr("正在检测", "Checking") : L10n.tr("离线设备", "Offline Devices")).fontWeight(.medium)
                     Text("\(offline.count)").foregroundStyle(.tertiary)
                     Spacer()
                     Button(model.retryingDeviceIDs.isEmpty ? L10n.tr("全部重试", "Retry All") : L10n.tr("正在重试…", "Retrying…")) {
@@ -133,7 +133,7 @@ private struct OfflineDeviceTile: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let issue = ConnectionIssue(health: model.health[device.did] ?? LANDeviceHealth(), readFailed: model.curtains.readFailures[device.did] != nil)
+        let issue = ConnectionIssue(health: model.health[device.did] ?? LANDeviceHealth())
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
                 if model.retryingDeviceIDs.contains(device.did) { ProgressView().controlSize(.mini).frame(width: 18, height: 18) }
@@ -168,7 +168,7 @@ struct OfflineDeviceCard: View {
 
     var body: some View {
         let health = model.health[device.did] ?? LANDeviceHealth()
-        let issue = ConnectionIssue(health: health, readFailed: model.curtains.readFailures[device.did] != nil)
+        let issue = ConnectionIssue(health: health)
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(DevicePresentation.name(device)).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(2)

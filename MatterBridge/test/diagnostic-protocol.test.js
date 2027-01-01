@@ -124,19 +124,26 @@ test('persistent covering subscription recovers after an accepted command has a 
   const d={did:'private-cover',sourceID:'private-cover',name:'Private covering',kind:'windowCovering',logAlias:7,reachable:true,attributes:{position:0,targetPosition:0,movement:0}};
   const rpc={async request(method,params){calls++;assert.equal(method,'set');assert.equal(params.property,'position');assert.equal(params.value,19);throw new Error('Synthetic confirmation timeout');}};
   try {
-    bridge=await createBridge(rpc,[d],{...f.options(),diagnostics:new MatterDiagnostics(r=>records.push(r))});await bridge.node.start();
+    const pending = { ...d, reachable: false, attributes: {} };
+    bridge=await createBridge(rpc,[pending],{...f.options(),diagnostics:new MatterDiagnostics(r=>records.push(r))});await bridge.node.start();
     controller=await f.controller();const peer=await commission(controller),ep=bridge.endpoints.get(d.did).number;
     const received=[];
     sub=await peer.interaction.subscribe({...Subscribe({attributes:[{endpointId:ep,clusterId:0x102},{endpointId:ep,clusterId:0x39,attributeId:0x11}],
       minIntervalFloor:Seconds(0),maxIntervalCeiling:Seconds(5)}),includeKnownVersions:true,updated:async result=>received.push(...await collect(result))});
     const has=(cluster,attribute,v)=>received.some(r=>r.kind==='attr-value'&&r.path.clusterId===cluster&&r.path.attributeId===attribute&&r.value===v);
+    await until(()=>has(0x102,14,null)&&has(0x39,0x11,false));
+    const configStatus = received.find(r => r.kind === 'attr-value' && r.path.clusterId === 0x102 && r.path.attributeId === 7);
+    assert.equal(configStatus?.value.operational, true);
+    await bridge.sync([d]);
     await until(()=>has(0x102,14,10000)&&has(0x39,0x11,true));
+    received.length = 0;
     const commandResults=[];
     for await (const chunk of peer.interaction.invoke(Invoke({endpoint:ep,cluster:WindowCovering,command:'goToLiftPercentage',fields:{liftPercent100thsValue:8100}}))) commandResults.push(chunk);
     assert.ok(commandResults.length);
     await until(()=>calls===1&&records.some(r=>r.event==='commandFailed'));
     await bridge.sync([{...d,reachable:false,attributes:{position:17,targetPosition:19,movement:1}}]);
     await until(()=>has(0x102,14,null)&&has(0x39,0x11,false));
+    assert.equal(value(await read(peer,[{endpointId:ep,clusterId:0x102,attributeId:7}]),ep,0x102,7).operational, true);
     const restored={...d,attributes:{position:19,targetPosition:19,movement:0}};
     // Multiple cache requests are serialized; recovery is not hidden behind a stale in-flight sync.
     await Promise.all([bridge.sync([restored]),bridge.sync([restored])]);

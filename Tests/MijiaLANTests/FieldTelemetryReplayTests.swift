@@ -74,7 +74,7 @@ struct FieldTelemetryReplayTests {
             #expect(reading.code == -4004)
         }
         let motor = try #require(snapshot.capability("motor-controller", "motor-control"))
-        #expect(snapshot.controlUnavailableReason(motor) != nil)
+        #expect(snapshot.controlUnavailableReason(motor) == nil)
         #expect(snapshot.value("motor-controller", "current-position") == nil)
     }
 
@@ -131,7 +131,7 @@ struct FieldTelemetryReplayTests {
             #expect(snapshot.value("motor-controller", name) == nil)
         }
         let motor = try #require(snapshot.capability("motor-controller", "motor-control"))
-        #expect(snapshot.controlUnavailableReason(motor) != nil)
+        #expect(snapshot.controlUnavailableReason(motor) == nil)
     }
 
     @Test("Feeder's three observed numeric zero readings remain raw conflicts with the cached bool declarations")

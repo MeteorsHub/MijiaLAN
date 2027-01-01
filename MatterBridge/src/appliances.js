@@ -22,7 +22,9 @@ export function applianceState(d) {
     const movement = Number.isInteger(a.movement) && a.movement >= 0 && a.movement <= 2 ? a.movement : 0;
     return { windowCovering: {
       type: 0, endProductType: 0,
-      configStatus: { operational: d.reachable, onlineReserved: false, liftMovementReversed: false,
+      // The bridged device's Reachable attribute represents missing or stale LAN state.
+      // This endpoint exposes normal lift mode only, with no calibration or maintenance mode.
+      configStatus: { operational: true, onlineReserved: false, liftMovementReversed: false,
         liftPositionAware: true, tiltPositionAware: false, liftEncoderControlled: true, tiltEncoderControlled: false },
       currentPositionLiftPercent100ths: position,
       currentPositionLiftPercentage: position === null ? null : Math.round(position / 100),
@@ -72,8 +74,8 @@ export function applianceControls(device, write, syncing, isReachable = () => de
         if (!isReachable()) throw new Error('Device offline');
         const current = ++sequence, endpoint = this.endpoint;
         if (target !== undefined) this.state.targetPositionLiftPercent100ths = closedPosition(target);
-        // A Matter movement command acknowledges acceptance, not completion. Its worker releases the
-        // endpoint transaction so Stop can reach the driver's priority lane while readback is pending.
+        // The command worker releases the
+        // endpoint transaction so Stop can reach the driver's priority lane while the write is pending.
         const done = (async () => {
           try {
             const confirmed = await write(property, value);
@@ -81,7 +83,7 @@ export function applianceControls(device, write, syncing, isReachable = () => de
           } catch {
             // Keep actual position intact. The App's cached failure state is delivered by normal sync.
             // An old movement cancelled by Stop must not overwrite the newer command's result.
-            if (current === sequence) console.error('Covering command was not confirmed; inspect local diagnostic logs.');
+            if (current === sequence) console.error('Covering command failed; inspect local diagnostic logs.');
           }
         })();
         this.env.runtime.add(Worker({ name: 'covering command', done, lifetime: this.lifetime }));

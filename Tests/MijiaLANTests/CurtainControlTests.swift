@@ -70,7 +70,7 @@ struct CurtainControlTests {
         let f = fake(network, device: d), transport = PacketTrace(network, time)
         let effectiveClock = clock ?? time.clock
         let scheduler = CurtainRequestScheduler(clock: effectiveClock)
-        let client = MiioClient(host: d.host, token: try #require(MiioToken.parse(token)), transport: transport, knownModel: d.model)
+        let client = MiioClient(host: d.host, token: try #require(MiioToken.parse(token)), transport: transport, knownModel: d.model, policy: .revised)
         let session = CurtainControlSession(device: d, client: client, scheduler: scheduler, clock: effectiveClock, isCurrent: { true })
         return (network, f, time, transport, session)
     }
@@ -247,32 +247,5 @@ struct CurtainControlTests {
         let result = try await session.perform(.position(80))
         #expect(result.confirmed && result.position == 80)
         #expect(fake.receivedWrites.count == 2)
-    }
-
-    @Test("Six enabled sessions share a wire scheduler while generic controls and metadata probes stay closed")
-    func sixSessions() async throws {
-        let network = FakeMiioNetwork(), time = DailyTime()
-        let trace = PacketTrace(network, time), scheduler = CurtainRequestScheduler(clock: time.clock)
-        let devices = (1...6).map { device(String($0), host: "curtain\($0)") }
-        let fakes = devices.map { fake(network, device: $0) }
-        let config = LocalHomeConfig(devices: devices)
-        let api = LANMiotAPI(config: { config }, transport: trace)
-        var sessions: [CurtainControlSession] = []
-        for device in devices { sessions.append(try await api.beginCurtainControl(did: device.did, scheduler: scheduler, clock: time.clock)) }
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for session in sessions { group.addTask { _ = try await session.start() } }
-            try await group.waitForAll()
-        }
-        #expect(await trace.maxActive == 1)
-        let before = network.exchangeCount
-        for device in devices { await api.retryDevice(did: device.did) }
-        _ = try await api.deviceList()
-        #expect(network.exchangeCount == before)
-        await #expect(throws: DeviceControlError.self) {
-            try await api.setProps([MiotPropWrite(did: "1", siid: 2, piid: 4, value: .number(80))])
-        }
-        #expect(fakes.allSatisfy { $0.receivedWrites.isEmpty })
-        for device in devices { await api.endCurtainControl(did: device.did) }
-        await api.shutdown()
     }
 }

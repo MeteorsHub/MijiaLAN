@@ -25,18 +25,6 @@ public enum MatterDevicePlan {
         public var sourceID: String
         public var bindings: [String: DeviceCapability]
     }
-    /// A driver's already-validated cache. The bridge never reads managed motors through generic properties.
-    public struct Covering: Sendable {
-        /// Percent open: 0 fully closed, 100 fully open.
-        public var position: Int?
-        public var target: Int?
-        /// Matter movement status: 0 stopped, 1 opening, 2 closing; nil means unknown.
-        public var movement: Int?
-        public var reachable: Bool
-        public init(position: Int?, target: Int? = nil, movement: Int?, reachable: Bool) {
-            self.position = position; self.target = target; self.movement = movement; self.reachable = reachable
-        }
-    }
     public static func title(_ kind: String) -> String {
         switch kind {
         case "light": L10n.tr("灯光开关", "Light")
@@ -59,20 +47,9 @@ public enum MatterDevicePlan {
         default: kind
         }
     }
-    public static func entries(_ snapshots: [DeviceSnapshot], managedCoverings: [String: Covering] = [:],
-                               now: Date = Date(), cacheMaxAge: TimeInterval = 120) -> [Entry] {
+    public static func entries(_ snapshots: [DeviceSnapshot], now: Date = Date(), cacheMaxAge: TimeInterval = 120) -> [Entry] {
         snapshots.sorted { $0.id < $1.id }.flatMap { s -> [Entry] in
-            if let covering = managedCoverings[s.id] {
-                var attributes: [String: JSONValue] = [:]
-                if let value = covering.position, (0...100).contains(value) { attributes["position"] = .number(Double(value)) }
-                if let value = covering.target, (0...100).contains(value) { attributes["targetPosition"] = .number(Double(value)) }
-                if let value = covering.movement, (0...2).contains(value) { attributes["movement"] = .number(Double(value)) }
-                let valid = attributes["position"] != nil && attributes["movement"] != nil
-                return [Entry(device: Device(did: s.id, name: s.device.name, sourceID: s.id, sourceName: s.device.name,
-                    functionLabel: L10n.tr("卷帘", "Covering"), kind: "windowCovering",
-                    reachable: covering.reachable && valid, attributes: attributes), sourceID: s.id, bindings: [:])]
-            }
-            guard DeviceLANPolicy.allowsPropertyRequests(for: s.device.model) else { return [] }
+            if s.schema.category == "motor-controller", let covering = windowCovering(s) { return [covering] }
             var result: [Entry] = []
             func add(_ suffix: String, _ kind: String, _ bindings: [String: DeviceCapability]) {
                 var values: [String: JSONValue] = [:]
@@ -224,6 +201,35 @@ public enum MatterDevicePlan {
             return result
         }
     }
+    private static func windowCovering(_ snapshot: DeviceSnapshot) -> Entry? {
+        let service = "motor-controller"
+        guard let actual = snapshot.capability(service, "current-position"), actual.readable, actual.min == 0, actual.max == 100,
+              let target = snapshot.capability(service, "target-position"), target.readable, target.writable,
+              target.min == 0, target.max == 100, target.step == 1,
+              let motor = snapshot.capability(service, "motor-control"), motor.writable,
+              ["open", "close", "stop"].allSatisfy({ operation in
+                  motor.options.contains { $0.description.lowercased() == operation }
+              }) else { return nil }
+
+        var attributes: [String: JSONValue] = [:]
+        attributes["position"] = snapshot.value(actual.id).flatMap { try? actual.validatedReading($0) }
+        attributes["targetPosition"] = snapshot.value(target.id).flatMap { try? target.validatedReading($0) }
+        if let status = snapshot.capability(service, "status"),
+           let code = snapshot.value(status.id)?.integer,
+           let name = status.options.first(where: { $0.value == code })?.description.lowercased() {
+            switch name {
+            case "stopped": attributes["movement"] = .number(0)
+            case "opening", "up": attributes["movement"] = .number(1)
+            case "closing", "down": attributes["movement"] = .number(2)
+            default: break
+            }
+        }
+        return Entry(device: Device(did: snapshot.id, name: snapshot.device.name, sourceID: snapshot.id,
+            sourceName: snapshot.device.name, functionLabel: L10n.tr("卷帘", "Covering"),
+            kind: "windowCovering", reachable: snapshot.isOnline, attributes: attributes),
+            sourceID: snapshot.id, bindings: ["position": target, "open": motor, "close": motor, "stop": motor])
+    }
+
     public static func devices(_ snapshots: [DeviceSnapshot]) -> [Device] { entries(snapshots).map(\.device) }
 
     @MainActor public static func execute(controller: DeviceController, endpoint: String, property: String, value: JSONValue) async throws {
@@ -231,6 +237,20 @@ public enum MatterDevicePlan {
               !["waterShortage", "foodShortage"].contains(entry.device.kind),
               let cap = entry.bindings[property], cap.writable else { throw DeviceControlError.unsupported("Matter attribute") }
         var raw = value
+        if entry.device.kind == "windowCovering" {
+            if property == "position" {
+                guard case .number(let position) = value, let percent = Int(exactly: position), (0...100).contains(percent) else {
+                    throw DeviceControlError.invalidValue(property)
+                }
+            } else {
+                guard value == .bool(true), let option = cap.options.first(where: { $0.description.lowercased() == property }) else {
+                    throw DeviceControlError.invalidValue(property)
+                }
+                raw = .number(Double(option.value))
+            }
+            try await controller.execute(did: entry.sourceID, .set(cap.id, raw))
+            return
+        }
         if property == "rgb" {
             guard case .number(let rgb) = value, rgb.rounded() == rgb, (1...16_777_215).contains(rgb) else {
                 throw DeviceControlError.invalidValue(property)

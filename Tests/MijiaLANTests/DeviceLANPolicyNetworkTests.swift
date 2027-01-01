@@ -7,114 +7,80 @@ struct DeviceLANPolicyNetworkTests {
     private let token = "00112233445566778899aabbccddeeff"
     private let model = "dooya.motor.dc1545"
 
-    private func capabilities() throws -> [DeviceCapability] {
-        let url = try #require(Bundle.module.url(forResource: model, withExtension: "json"))
-        let schema = try JSONDecoder().decode(DeviceSchema.self, from: Data(contentsOf: url))
-        return DeviceCapabilityCatalog.capabilities(schema: schema, model: model)
+    private func fixture() -> (FakeMiioNetwork, FakeMiioNetwork.Device, LocalDevice) {
+        let network = FakeMiioNetwork()
+        let device = LocalDevice(did: "123", name: "Curtain", model: model, host: "test", token: token)
+        let fake = network.add(host: device.host, token: token, deviceID: 123, props: [
+            "2.2": .number(1), "2.3": .number(27), "2.4": .number(29),
+            "2.5": .bool(false), "2.9": .number(0), "2.10": .bool(false),
+        ])
+        fake.model = model
+        return (network, fake, device)
     }
 
-    @Test("A known-model client rejects reads, writes and actions before sending even a hello")
-    func knownClient() async throws {
-        let network = FakeMiioNetwork()
-        let fake = network.add(host: "test", token: token, deviceID: 123)
-        fake.model = model
-        let client = MiioClient(host: "test", token: try #require(MiioToken.parse(token)), transport: network, knownModel: model)
+    @Test("The common client learns the model from info and rejects 2.5 on both read and write")
+    func clientBoundary() async throws {
+        let (network, fake, device) = fixture()
+        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network)
+        #expect(try await client.info().model == model)
+        #expect(client.policy == .legacy)
+        let before = network.exchangeCount
         await #expect(throws: DeviceControlError.self) { try await client.readProperties(did: "123", [(2, 5)]) }
         await #expect(throws: DeviceControlError.self) { try await client.setProperties([MiotPropWrite(did: "123", siid: 2, piid: 5, value: .bool(true))]) }
-        await #expect(throws: DeviceControlError.self) { try await client.action(MiotActionCall(did: "123", siid: 2, aiid: 1)) }
-        await #expect(throws: DeviceControlError.self) { try await client.call("get_prop") }
-        #expect(network.exchangeCount == 0)
-        #expect(fake.receivedMethods.isEmpty)
-        #expect(try await client.info().model == model)
-        #expect(fake.receivedMethods == ["miIO.info"])
-    }
-
-    @Test("An info reply identifies an initially unknown client and latches the restriction")
-    func identifiedClient() async throws {
-        let network = FakeMiioNetwork()
-        let fake = network.add(host: "test", token: token, deviceID: 123)
-        fake.model = model
-        let client = MiioClient(host: "test", token: try #require(MiioToken.parse(token)), transport: network)
-        _ = try await client.info()
-        let before = network.exchangeCount
-        await #expect(throws: DeviceControlError.self) { try await client.call("get_properties") }
-        await #expect(throws: DeviceControlError.self) { try await client.call("set_motor") }
         #expect(network.exchangeCount == before)
-        #expect(fake.receivedMethods == ["miIO.info"])
+        let position = MiotPropKey(did: "123", siid: 2, piid: 3)
+        #expect(try await client.getProperties(did: "123", [(2, 3)])[position] == .number(27))
+        #expect(fake.receivedMethods == ["miIO.info", "get_properties"])
     }
 
-    @Test("LAN API property and control routes, including mixed write batches, emit no packets for the model")
-    func apiRoutes() async throws {
-        let network = FakeMiioNetwork()
-        let fake = network.add(host: "test", token: token, deviceID: 123)
-        fake.model = model
-        let other = network.add(host: "other", token: token, deviceID: 456, props: ["2.1": .bool(true)])
-        let config = LocalHomeConfig(devices: [
-            LocalDevice(did: "123", name: "Curtain", model: model, host: "test", token: token),
-            LocalDevice(did: "456", name: "Other", model: "test.other", host: "other", token: token),
-        ])
+    @Test("The LAN API uses the ordinary health threshold and excludes 2.5 before sending a mixed read or write")
+    func healthAndFiltering() async throws {
+        let (network, fake, device) = fixture()
+        let config = LocalHomeConfig(devices: [device])
         let api = LANMiotAPI(config: { config }, transport: network)
-        let keys = [MiotPropKey(did: "123", siid: 2, piid: 2)]
-        #expect(try await api.getProps(keys).isEmpty)
-        let caps = try capabilities()
-        let readings = await api.readCapabilities(did: "123", capabilities: caps)
-        #expect(readings.count == 5)
-        #expect(readings.values.allSatisfy { !$0.isAvailable && $0.error != nil })
+        #expect(try await api.deviceList().first?.isOnline == true)
+        let position = MiotPropKey(did: device.did, siid: 2, piid: 3)
+        let reverse = MiotPropKey(did: device.did, siid: 2, piid: 5)
+        #expect(try await api.getProps([position, reverse]) == [position: .number(27)])
+        let count = network.exchangeCount
         await #expect(throws: DeviceControlError.self) {
-            try await api.setProps([MiotPropWrite(did: "456", siid: 2, piid: 1, value: .bool(false)),
-                                    MiotPropWrite(did: "123", siid: 2, piid: 1, value: .number(2))])
+            try await api.setProps([MiotPropWrite(did: device.did, siid: 2, piid: 4, value: .number(72)),
+                                    MiotPropWrite(did: device.did, siid: 2, piid: 5, value: .bool(true))])
         }
-        await #expect(throws: DeviceControlError.self) { try await api.action(MiotActionCall(did: "123", siid: 2, aiid: 1)) }
-        #expect(network.exchangeCount == 0)
-        #expect(other.receivedWrites.isEmpty)
-        #expect(await api.latestValue(keys[0]) == nil)
-        // Unaffected devices still read and write through the same API instance.
-        let key = MiotPropKey(did: "456", siid: 2, piid: 1)
-        #expect(try await api.getProps([key])[key] == .bool(true))
-        try await api.setProps([MiotPropWrite(did: "456", siid: 2, piid: 1, value: .bool(false))])
-        #expect(other.props["2.1"] == .bool(false))
-        #expect(fake.receivedMethods.isEmpty)
+        #expect(network.exchangeCount == count)
+        fake.offline = true
+        _ = try await api.getProps([position])
+        #expect(await api.currentHealth()[device.did]?.state == .online)
+        _ = try await api.getProps([position])
+        #expect(await api.currentHealth()[device.did]?.state == .offline)
+        fake.offline = false
+        await api.retryDevice(did: device.did)
+        #expect(await api.currentHealth()[device.did]?.state == .online)
         await api.shutdown()
     }
 
-    @Test("Startup, idle refresh and compatibility retry do not send even hello/info for the exact curtain model")
-    func connectivity() async throws {
-        let network = FakeMiioNetwork()
-        let fake = network.add(host: "test", token: token, deviceID: 123)
-        fake.model = model
-        let config = LocalHomeConfig(devices: [LocalDevice(did: "123", name: "Curtain", model: model, host: "test", token: token)])
-        let api = LANMiotAPI(config: { config }, transport: network)
-        let devices = try await api.deviceList()
-        #expect(devices.first?.isOnline == false)
-        await api.retryDevice(did: "123")
-        _ = await api.readCapabilities(did: "123", capabilities: try capabilities())
-        let health = await api.currentHealth()
-        #expect(health["123"]?.state != .online)
-        #expect(network.exchangeCount == 0)
-        #expect(fake.receivedMethods.isEmpty)
-        await api.shutdown()
-    }
-#if os(macOS)
-    @MainActor @Test("Controller startup, reconnect and queued controls cannot query the restricted model even without a cached schema")
-    func controllerRoutes() async throws {
-        let network = FakeMiioNetwork()
-        let fake = network.add(host: "test", token: token, deviceID: 123)
-        fake.model = model
-        let config = LocalHomeConfig(devices: [LocalDevice(did: "123", name: "Curtain", model: model, host: "test", token: token)])
+    @MainActor @Test("The bundled schema lets the common controller and shared Matter plan read and control a curtain")
+    func controllerAndMatter() async throws {
+        let (network, fake, device) = fixture()
+        let config = LocalHomeConfig(devices: [device])
         let api = LANMiotAPI(config: { config }, transport: network)
         let controller = DeviceController(api: api, config: { config })
         defer { controller.shutdown() }
         await controller.refreshNow()
-        await controller.refreshNow()
-        await controller.retry(did: "123")
-        let snapshot = try #require(controller.snapshots["123"])
-        #expect(!snapshot.isOnline)
-        #expect(snapshot.lanReadingsRestriction != nil)
-        #expect(snapshot.controls.isEmpty)
-        await #expect(throws: DeviceControlError.self) { try await controller.execute(did: "123", .batch([.set("p:2:1", .number(2))])) }
-        #expect(fake.receivedMethods.isEmpty)
-        #expect(fake.receivedWrites.isEmpty)
+        let snapshot = try #require(controller.snapshots[device.did])
+        #expect(snapshot.isOnline && snapshot.value("p:2:3") == .number(27))
+        let entry = try #require(MatterDevicePlan.entries([snapshot]).first)
+        #expect(entry.device.did == device.did && entry.device.kind == "windowCovering" && entry.device.reachable)
+        try await MatterDevicePlan.execute(controller: controller, endpoint: device.did, property: "position", value: .number(64))
+        for property in ["open", "close", "stop"] {
+            try await MatterDevicePlan.execute(controller: controller, endpoint: device.did, property: property, value: .bool(true))
+        }
+        #expect(fake.receivedWrites.map { $0["piid"]?.integer } == [4, 1, 1, 1])
+        #expect(fake.receivedWrites.map { $0["value"]?.integer } == [64, 2, 0, 1])
+        let addresses = try fake.receivedPayloads.flatMap { payload in
+            let request = try JSONDecoder().decode(JSONValue.self, from: payload.prefix { $0 != 0 })
+            return request["params"]?.arrayValue ?? []
+        }
+        #expect(!addresses.contains { $0["siid"]?.integer == 2 && $0["piid"]?.integer == 5 })
     }
-#endif
-
 }

@@ -35,7 +35,7 @@ final class AppModel {
         s.capabilities.first { $0.name == "electric-power" }.flatMap { s.value($0.id)?.doubleValue }
     } }
     let devices: DeviceController
-    let curtains: CurtainControlController
+    let journal: DeviceEventLog
     var importState: ImportState = .idle
     private(set) var lastImportSummary: String?
     var importRegion: String = "cn"
@@ -52,9 +52,8 @@ final class AppModel {
     @ObservationIgnored private let vault: SecretVault
     @ObservationIgnored private let configBox: ConfigBox
     @ObservationIgnored private let api: LANMiotAPI
+    @ObservationIgnored private let transport: any MiioTransport
     @ObservationIgnored private var importTask: Task<Void, Never>?
-    @ObservationIgnored private var discoverySuspendedForCurtains = false
-    @ObservationIgnored private var rediscoveryTask: Task<Void, Never>?
     @ObservationIgnored private var bridgeAttached = false
     @ObservationIgnored private var homeKitServiceLists: (revision: UInt64, names: Int, devices: [String: [CapabilityHomeKitService]]) = (0, 0, [:])
     @ObservationIgnored private let usesPreviewDevices: Bool
@@ -62,13 +61,15 @@ final class AppModel {
 
     /// `MIJIALAN_EPHEMERAL=1` (development): secrets in memory and separate defaults, so a test run never touches
     /// the Keychain item or the real pairing. `MIJIALAN_SEED_CONFIG=<file>` then supplies the device config as JSON.
-    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(environment: [String: String] = ProcessInfo.processInfo.environment,
+         transport: any MiioTransport = UDPMiioTransport(), rediscoveryInterval: Duration = AppModel.rediscoveryInterval) {
         #if DEBUG
         let preview = environment["MIJIALAN_UI_PREVIEW"] == "1"
         #else
         let preview = false
         #endif
         usesPreviewDevices = preview
+        self.transport = transport
         let ephemeral = preview || environment["MIJIALAN_EPHEMERAL"] == "1"
         let vault = SecretVault(storage: ephemeral ? .memory() : .keychain(service: Self.keychainService, account: "secrets"))
         if ephemeral, let seed = environment["MIJIALAN_SEED_CONFIG"], let data = FileManager.default.contents(atPath: seed) {
@@ -95,14 +96,13 @@ final class AppModel {
         let api: LANMiotAPI
         let previewLog = FileManager.default.temporaryDirectory.appendingPathComponent("MijiaLAN-Preview/Diagnostics/device-events.jsonl")
         let journal = DeviceEventLog(fileURL: preview ? previewLog : (ephemeral ? nil : DeviceEventLog.defaultURL), scope: preview ? .simulation : .app)
-        discoverySuspendedForCurtains = !DeviceLANPolicy.allowsAutomaticDiscovery(for: loaded.devices)
+        self.journal = journal
         #if DEBUG
-        api = preview ? LANMiotAPI(config: { box.value }, transport: ControlCenterPreviewTransport(), curtainEvents: journal) : LANMiotAPI(config: { box.value }, curtainEvents: journal)
+        api = LANMiotAPI(config: { box.value }, transport: preview ? ControlCenterPreviewTransport() : transport, curtainEvents: journal)
         #else
-        api = LANMiotAPI(config: { box.value }, curtainEvents: journal)
+        api = LANMiotAPI(config: { box.value }, transport: transport, curtainEvents: journal)
         #endif
         self.api = api
-        curtains = CurtainControlController(api: api, defaults: bridgeDefaults)
         let controller = DeviceController(api: api, config: { box.value }, pollingDefaults: bridgeDefaults)
         devices = controller
         let provider = CapabilityHomeProvider(controller: controller)
@@ -114,18 +114,11 @@ final class AppModel {
 
         matter = MatterBridgeController(defaults: bridgeDefaults, ephemeral: ephemeral, journal: journal)
         if ephemeral { matter.isEnabled = false }
-        matter.attach(controller, curtains: curtains)
+        matter.attach(controller)
 
         if preview || (ephemeral && environment["MIJIALAN_SNAPSHOT"] != nil) { bridge.isEnabled = false }
-        curtains.prepare = { [weak self] in
-            guard let self else { throw CancellationError() }
-            self.discoverySuspendedForCurtains = true
-            while self.isRediscovering || self.isAddingManually { try await Task.sleep(for: .milliseconds(100)) }
-        }
-        curtains.reconcile(config.devices)
-        controller.refreshCurtains = { [weak curtains = self.curtains] in await curtains?.pollConfigured() }
         attachBridgeIfNeeded()
-        if !preview && !discoverySuspendedForCurtains { startRediscoveryLoop() }
+        if !preview { startRediscoveryLoop(interval: rediscoveryInterval) }
     }
 
     // MARK: Devices
@@ -146,7 +139,7 @@ final class AppModel {
     }
 
     func deviceSummary(_ device: LocalDevice) -> String {
-        curtains.summary(device.did) ?? DevicePresentation.summary(devices.snapshots[device.did])
+        DevicePresentation.summary(devices.snapshots[device.did])
     }
 
     func togglePower(_ device: LocalDevice) {
@@ -159,11 +152,6 @@ final class AppModel {
         let pending = Set(ids).subtracting(retryingDeviceIDs)
         retryingDeviceIDs.formUnion(pending)
         for did in pending {
-            if let device = config.devices.first(where: { $0.did == did && $0.model == CurtainValidationSession.model }) {
-                curtains.reconnect(device)
-                retryingDeviceIDs.remove(did)
-                continue
-            }
             Task {
                 await devices.retry(did: did)
                 retryingDeviceIDs.remove(did)
@@ -214,7 +202,6 @@ final class AppModel {
 
     /// Whether Apple Home has an accessory type for this device at all.
     func homeKitSupports(_ device: LocalDevice) -> Bool {
-        guard DeviceLANPolicy.allowsPropertyRequests(for: device.model) else { return false }
         return devices.snapshots[device.did].map(CapabilityHomeKitMapper.mapsToHome) ?? false
     }
 
@@ -290,10 +277,6 @@ final class AppModel {
     // MARK: Manual Add
 
     func addManually(host: String, token: String, name: String) {
-        guard !discoverySuspendedForCurtains else {
-            manualAddError = L10n.tr("卷帘独立调度已接管。已暂停此配置的自动发现与独立探测；卷帘只响应详情中的手动请求", "This configuration pauses discovery and separate probes; curtains only respond to explicit actions in device details.")
-            return
-        }
         guard !isAddingManually else { return }
         isAddingManually = true
         manualAddError = nil
@@ -302,7 +285,7 @@ final class AppModel {
             do {
                 let device = try await ManualDeviceProbe.probe(
                     host: host, token: token, name: name,
-                    specSource: MiotSpecStore(cacheDirectory: LocalHomeProvider.specCacheDirectory), events: self.curtains.events
+                    specSource: MiotSpecStore(cacheDirectory: LocalHomeProvider.specCacheDirectory), events: self.journal
                 )
                 var next = self.config
                 next.merge([device])
@@ -321,23 +304,16 @@ final class AppModel {
         Task { await rediscover() }
     }
 
-    private func startRediscoveryLoop() {
-        rediscoveryTask = Task { [weak self] in
-            while !Task.isCancelled {
+    private func startRediscoveryLoop(interval: Duration) {
+        Task { [weak self] in
+            while self != nil && !Task.isCancelled {
                 await self?.rediscover()
-                try? await Task.sleep(for: Self.rediscoveryInterval)
+                try? await Task.sleep(for: interval)
             }
         }
     }
 
     private func rediscover() async {
-        guard !discoverySuspendedForCurtains else {
-            for device in config.devices where device.model == CurtainValidationSession.model {
-                curtains.events.record(device.did, source: .discovery, stage: .idle, outcome: .noPacket, reason: .manualOnly)
-            }
-            lastRediscoveryNote = L10n.tr("卷帘独立调度已接管，本次运行不再发送发现广播", "LAN discovery is suspended while curtain scheduling owns this app run.")
-            return
-        }
         if usesPreviewDevices {
             lastRediscoveryAt = Date()
             lastRediscoveryNote = L10n.tr("预览环境使用模拟设备", "The preview uses simulated devices.")
@@ -347,8 +323,7 @@ final class AppModel {
         isRediscovering = true
         defer { isRediscovering = false }
         do {
-            let found = try await MiioDiscovery.discover(events: curtains.events)
-            guard !discoverySuspendedForCurtains else { return }
+            let found = try await MiioDiscovery.discover(transport: transport, events: journal)
             lastRediscoveryAt = Date()
             var next = config
             let moved = next.updateHosts(from: found)
@@ -379,11 +354,6 @@ final class AppModel {
         config = next
         configBox.value = next
         devices.reconcileConfiguration(force: true)
-        if !DeviceLANPolicy.allowsAutomaticDiscovery(for: next.devices) {
-            discoverySuspendedForCurtains = true
-            rediscoveryTask?.cancel(); rediscoveryTask = nil
-        }
-        curtains.reconcile(next.devices)
         store.refreshNow()
         attachBridgeIfNeeded()
     }

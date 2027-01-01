@@ -347,18 +347,17 @@ struct DeviceCommunicationJournalTests {
         let text = journal.exportText()
         for secret in [token, device.host, device.did, device.name, "AA:BB:CC:00:11:22", "secret-method-never-log", "secret-parameters-never-log"] { #expect(!text.contains(secret)) }
     }
-    @Test("A configured curtain disables default discovery and generic probes even when control is not enabled")
-    func startupAndIdleSilence() async throws {
+    @Test("Curtain startup uses the generic metadata probe and records its successful response")
+    func startupMetadata() async throws {
         let device = device(), network = FakeMiioNetwork(), journal = DeviceEventLog(scope: .offlineTest)
-        network.add(host: device.host, token: token, deviceID: 987654321)
+        let fake = network.add(host: device.host, token: token, deviceID: 987654321)
+        fake.model = device.model
         let config = LocalHomeConfig(devices: [device])
-        #expect(!DeviceLANPolicy.allowsAutomaticDiscovery(for: config.devices))
-        #expect(DeviceLANPolicy.allowsAutomaticDiscovery(for: []))
         let api = LANMiotAPI(config: { config }, transport: network, curtainEvents: journal)
-        for _ in 0..<3 { await api.startProbing(); _ = try await api.deviceList(); await api.retryDevice(did: device.did) }
-        #expect(network.exchangeCount == 0)
-        #expect(await api.retryStates().isEmpty)
-        #expect(journal.snapshot().allSatisfy { $0.outcome == .noPacket })
+        let records = try await api.deviceList()
+        #expect(records.first?.isOnline == true)
+        #expect(fake.receivedMethods == ["miIO.info"])
+        #expect(journal.snapshot().contains { $0.kind == .info && $0.outcome == .received })
         await api.shutdown()
     }
     private func decode(_ data: Data) throws -> [DeviceEventLog.Event] {

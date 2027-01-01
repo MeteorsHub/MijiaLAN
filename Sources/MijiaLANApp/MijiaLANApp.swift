@@ -48,7 +48,6 @@ final class MijiaLANApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.devices.shutdown()
-        model?.curtains.shutdown()
         model?.matter.shutdown()
         lifetime.stop()
     }

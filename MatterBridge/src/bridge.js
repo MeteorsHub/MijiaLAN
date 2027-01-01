@@ -83,9 +83,13 @@ export function validateDevices(devices) {
         (d.reachable && ['light', 'outlet', 'power', 'thermostat', 'dimmableLight', 'colorTemperatureLight', 'extendedColorLight', 'fan', 'airPurifier'].includes(d.kind) && typeof d.on !== 'boolean')) throw new Error('Invalid device snapshot');
     if (d.kind === 'extendedColorLight' && (d.reachable || d.attributes?.rgb !== undefined) &&
         !isAmbientRgb(d.attributes?.rgb)) throw new Error('Invalid ambient RGB cache');
-    if (d.kind === 'windowCovering' && d.reachable &&
-        (!Number.isInteger(d.attributes?.position) || d.attributes.position < 0 || d.attributes.position > 100 ||
-         !Number.isInteger(d.attributes?.movement) || d.attributes.movement < 0 || d.attributes.movement > 2)) throw new Error('Invalid covering cache');
+    if (d.kind === 'windowCovering') {
+      const a = d.attributes ?? {};
+      for (const [key, max] of [['position', 100], ['targetPosition', 100], ['movement', 2]]) {
+        const value = a[key];
+        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > max)) throw new Error('Invalid covering cache');
+      }
+    }
     if (['waterShortage', 'foodShortage'].includes(d.kind) &&
         (d.reachable || d.attributes?.[d.kind] !== undefined) && typeof d.attributes?.[d.kind] !== 'boolean') throw new Error('Invalid shortage cache');
     if (d.kind === 'thermostat') {
@@ -174,13 +178,8 @@ export async function createBridge(rpc, devices, options = {}) {
             ? { did: device.did, on: value } : { did: device.did, property, value }));
           const confirmed = result.find(d => d.did === device.did);
           if (!confirmed?.reachable) throw new Error('Device state not confirmed');
-          if (device.kind === 'windowCovering') {
-            const a = confirmed.attributes;
-            const target = property === 'open' ? 100 : property === 'close' ? 0 : value;
-            if (a.movement !== 0 || (property !== 'stop' && a.position !== target)) throw new Error('Covering movement not confirmed');
-            diagnostics.emit('commandConfirmed', { device:device.logAlias,value:a.position,native:true });
-            return confirmed;
-          }
+          // The common command path acknowledges the write; the position is reported as it is read.
+          if (device.kind === 'windowCovering') return confirmed;
           if (property === 'rgb' && confirmed.attributes?.rgb !== value) throw new Error('Ambient color not confirmed');
           if (property === 'on' && confirmed.on !== value) throw new Error('Device state not confirmed');
           if (property !== 'on' && !Number.isFinite(confirmed.attributes?.[property])) throw new Error('Device state not confirmed');

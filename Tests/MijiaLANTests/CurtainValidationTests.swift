@@ -56,7 +56,7 @@ struct CurtainValidationTests {
             "2.5": .bool(false), "2.9": .number(0), "2.10": .bool(false)])
         fake.model = device.model; fake.firmware = "1.1.3"; fake.simulateCurtainMovement = true
         let time = CurtainClock()
-        let client = MiioClient(host: host, token: try #require(MiioToken.parse(token)), transport: CurtainTimedTransport(network: network, time: time), knownModel: device.model)
+        let client = MiioClient(host: host, token: try #require(MiioToken.parse(token)), transport: CurtainTimedTransport(network: network, time: time), knownModel: device.model, policy: .revised)
         return (device, network, fake, time, CurtainValidationSession(device: device, client: client, clock: time.clock))
     }
 
@@ -190,7 +190,7 @@ struct CurtainValidationTests {
     func invalidation() async throws {
         let (device, network, fake, time, _) = try setup()
         let lease = CurtainValidationLease()
-        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model)
+        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model, policy: .revised)
         let session = CurtainValidationSession(device: device, client: client, clock: time.clock, isCurrent: { lease.isValid })
         _ = try await session.start()
         lease.invalidate()
@@ -209,7 +209,7 @@ struct CurtainValidationTests {
             try await gate.sleep()
             try await time.clock.sleep(delay)
         })
-        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model)
+        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model, policy: .revised)
         let session = CurtainValidationSession(device: device, client: client, clock: clock)
         _ = try await session.start()
         let move = Task { try await session.move(to: 34) }
@@ -224,7 +224,7 @@ struct CurtainValidationTests {
     func wrongHandshakeIdentity() async throws {
         let (original, network, fake, time, _) = try setup()
         var device = original; device.did = "999"
-        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model)
+        let client = MiioClient(host: device.host, token: try #require(MiioToken.parse(token)), transport: network, knownModel: device.model, policy: .revised)
         let session = CurtainValidationSession(device: device, client: client, clock: time.clock)
         await #expect(throws: (any Error).self) { try await session.start() }
         #expect(network.exchangeCount == 1 && fake.receivedMethods.isEmpty && fake.receivedWrites.isEmpty)
@@ -246,32 +246,5 @@ struct CurtainValidationTests {
             #expect(fake.receivedWrites.count == 1)
             await session.end()
         }
-    }
-
-    @Test("Validation start suppresses automatic metadata probing for all curtains while ordinary APIs stay locked")
-    func sharedAPIIsolation() async throws {
-        let (device, network, fake, time, _) = try setup()
-        let other = network.add(host: "other", token: token, deviceID: 456, props: [
-            "2.2": .number(1), "2.3": .number(7), "2.4": .number(7), "2.5": .bool(false), "2.9": .number(0), "2.10": .bool(false)])
-        other.model = device.model; other.firmware = "1.1.3"
-        let second = LocalDevice(did: "456", name: "Other", model: device.model, host: "other", token: token, specType: device.specType)
-        let config = LocalHomeConfig(devices: [device, second])
-        let api = LANMiotAPI(config: { config }, transport: CurtainTimedTransport(network: network, time: time))
-        _ = try await api.deviceList()
-        let selected = try await api.beginCurtainValidation(did: device.did, clock: time.clock)
-        _ = try await selected.start()
-        let before = other.receivedMethods.count
-        await api.retryDevice(did: second.did)
-        _ = try await api.deviceList()
-        #expect(other.receivedMethods.count == before)
-        #expect(try await api.getProps([MiotPropKey(did: device.did, siid: 2, piid: 3)]).isEmpty)
-        await #expect(throws: DeviceControlError.self) {
-            try await api.setProps([MiotPropWrite(did: device.did, siid: 2, piid: 4, value: .number(34))])
-        }
-        _ = try await selected.move(to: 34)
-        #expect(fake.receivedWrites.count == 1)
-        await api.endCurtainValidation()
-        await #expect(throws: (any Error).self) { try await selected.refresh() }
-        await api.shutdown()
     }
 }

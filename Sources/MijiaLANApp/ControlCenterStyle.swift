@@ -48,7 +48,13 @@ enum DevicePresentation {
     static func summary(_ snapshot: DeviceSnapshot?) -> String {
         guard let s = snapshot else { return L10n.tr("等待设备信息", "Waiting for Device Information") }
         guard s.isOnline else { return ConnectionIssue(health: s.health).title }
-        if s.lanReadingsRestriction != nil { return DeviceLANPolicy.unverifiedReadingsTitle }
+        if let position = s.capability(s.schema.category, "current-position"), position.readable,
+           position.min == 0, position.max == 100 {
+            guard let reading = s.value(position.id), case .number(let value) = try? position.validatedReading(reading) else {
+                return L10n.tr("等待读取位置", "Waiting for Position")
+            }
+            return "\(number(value))%"
+        }
         let on = s.primaryPower.flatMap { s.value($0.id)?.boolValue }
         if on == false {
             return L10n.tr("已关闭", "Off")
@@ -78,13 +84,7 @@ struct ConnectionIssue {
     let message: String
     let needsAttention: Bool
 
-    init(health: LANDeviceHealth, readFailed: Bool = false) {
-        if readFailed {
-            needsAttention = true
-            title = L10n.tr("读取失败", "Read Failed")
-            message = L10n.tr("上次读取失败，将在退避后自动检查。可打开详情查看原因和最近有效读数。", "The last read failed. State will be checked again after backoff. Open details for the error and last valid readings.")
-            return
-        }
+    init(health: LANDeviceHealth) {
         needsAttention = [.tokenRejected, .unsupported].contains(health.state)
         switch health.state {
         case .tokenRejected:

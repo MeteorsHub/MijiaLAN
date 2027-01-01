@@ -146,17 +146,20 @@ struct ReadOnlyDiagnosticsTests {
         }
     }
 
-    @Test("Paused curtain diagnostics and follow-up emit no hello, info or property calls")
-    func curtainPaused() async {
+    @Test("Curtain diagnostic variants read the expected properties without motor reverse")
+    func curtainReadOnly() async {
         let script = FollowupScript(model: curtain.model)
         let collected = await ReadOnlyDiagnostics.collect(device: curtain, slot: 0) { await script.call($0, $1) }
         let followup = await ReadOnlyDiagnostics.collectFollowup(device: curtain, slot: 0, protocolDID: "private-handshake-id") {
             await script.call($0, $1)
         }
-        #expect(diagnosticObject(collected)["error"] == .string("property_requests_paused"))
-        #expect(diagnosticObject(followup)["propertyRequestsSent"] == .number(0))
-        #expect(await script.requests.isEmpty)
-        #expect(ReadOnlyDiagnostics.followupProbes(device: curtain, protocolDID: curtain.did).isEmpty)
+        let first = diagnosticArray(diagnosticObject(collected)["readings"]).map(diagnosticObject)
+        let second = diagnosticArray(diagnosticObject(followup)["readings"]).map(diagnosticObject)
+        #expect(first.compactMap { $0["piid"]?.integer } == [2, 3, 4, 9, 10])
+        #expect(second.count == 12)
+        #expect(await script.requests.filter { $0.0 != "miIO.info" }.allSatisfy {
+            $0.0 == "get_properties" && diagnosticObject(diagnosticArray($0.1).first)["piid"] != .number(5)
+        })
     }
 
     @Test("Feeder follow-up reads only the three reported bool fields, preserving numeric/boolean conflicts")

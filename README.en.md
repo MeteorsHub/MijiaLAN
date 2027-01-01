@@ -57,13 +57,14 @@ Reconfiguring a device's Wi-Fi may change its token; import it again in that cas
 
 ## Device support and limitations
 
-The app bundles specifications and capability mappings for these **10 models**. Specifications, protocol mappings and automated tests do not establish hardware acceptance for every feature or firmware version.
+The app bundles specifications and capability mappings for these **11 models**. Specifications, protocol mappings and automated tests do not establish hardware acceptance for every feature or firmware version.
 
 | Category | Models |
 | --- | --- |
 | Outlets | `chuangmi.plug.m3`, `cuco.plug.v3` |
 | Air purifier | `zhimi.airpurifier.rma1` |
 | Desk lamp | `yeelink.light.lamp4` |
+| Window covering | `dooya.motor.dc1545` |
 | AC companion | `lumi.acpartner.mcn02` |
 | Circulation fan | `dmaker.fan.p28` |
 | Blender | `chunmi.juicer.a1` |

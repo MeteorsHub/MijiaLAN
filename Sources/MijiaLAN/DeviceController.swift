@@ -38,8 +38,6 @@ public final class DeviceController {
     public private(set) var pollingIntervals: DevicePollingIntervals
     @ObservationIgnored private let pollingDefaults: UserDefaults?
     @ObservationIgnored private let pollingLoop: DevicePollingLoop
-    /// The App's verified curtain reader joins this round, never its own timer or generic probes.
-    @ObservationIgnored public var refreshCurtains: @MainActor @Sendable () async -> Void = {}
     @ObservationIgnored private var context = PollingContext()
     @ObservationIgnored private var publicationTask: Task<Void, Never>?
     @ObservationIgnored private var healthTask: Task<Void, Never>?
@@ -125,10 +123,7 @@ public final class DeviceController {
                     .appendingPathComponent(type.replacingOccurrences(of: ":", with: "_") + ".json")
                 return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(DeviceSchema.self, from: $0) }
             }
-            // The restriction is independent of whether a specification was imported/cached.
-            let restrictedPlaceholder: DeviceSchema? = DeviceLANPolicy.allowsPropertyRequests(for: device.model) ? nil
-                : DeviceSchema(model: device.model, type: device.specType ?? "motor-controller", description: nil, services: [])
-            guard let baseSchema = DeviceSchema.bundled(model: device.model) ?? cached ?? restrictedPlaceholder else {
+            guard let baseSchema = DeviceSchema.bundled(model: device.model) ?? cached else {
                 snapshots[device.did] = nil
                 continue
             }
@@ -194,7 +189,7 @@ public final class DeviceController {
         let health = await api.currentHealth()
         retryStates = await api.retryStates()
         snapshots[did]?.health = health[did] ?? LANDeviceHealth()
-        if let snapshot = snapshots[did], snapshot.isOnline, DeviceLANPolicy.allowsPropertyRequests(for: snapshot.device.model) {
+        if let snapshot = snapshots[did], snapshot.isOnline {
             await refresh(did: did, capabilities: snapshot.capabilities.filter(\.readable), joinExisting: true)
             lastSlow[did] = Date()
         }
@@ -220,7 +215,7 @@ public final class DeviceController {
         let health = await api.currentHealth()
         for did in Array(snapshots.keys) { snapshots[did]?.health = health[did] ?? LANDeviceHealth() }
         await withTaskGroup(of: Void.self) { group in
-            for (did, snapshot) in snapshots where snapshot.isOnline && DeviceLANPolicy.allowsPropertyRequests(for: snapshot.device.model) {
+            for (did, snapshot) in snapshots where snapshot.isOnline {
                 let slow = Date().timeIntervalSince(lastSlow[did] ?? .distantPast) >= 60
                 if slow { lastSlow[did] = Date() }
                 let caps = snapshot.capabilities.filter { $0.readable && (slow || !$0.lowFrequency) }
@@ -230,7 +225,6 @@ public final class DeviceController {
             // request. Nearby completions share one coherent HomeKit/UI update.
             for await _ in group { schedulePublication() }
         }
-        if !Task.isCancelled { await refreshCurtains() }
     }
 
     private func schedulePublication() {
@@ -259,7 +253,7 @@ public final class DeviceController {
                 // Never hold the health stream up behind a slow device's property request.
                 for did in recovered {
                     Task { [weak self] in
-                        guard let self, let snapshot = self.snapshotStorage[did], DeviceLANPolicy.allowsPropertyRequests(for: snapshot.device.model) else { return }
+                        guard let self, let snapshot = self.snapshotStorage[did] else { return }
                         await self.refresh(did: did, capabilities: snapshot.capabilities.filter(\.readable), joinExisting: true)
                         self.lastSlow[did] = Date()
                         self.publish()
@@ -274,7 +268,7 @@ public final class DeviceController {
             await prior.task.value
             if joinExisting { return }
         }
-        guard !Task.isCancelled, let device = snapshotStorage[did]?.device, DeviceLANPolicy.allowsPropertyRequests(for: device.model) else { return }
+        guard !Task.isCancelled, let device = snapshotStorage[did]?.device else { return }
         let id = UUID()
         let task = Task { await self.readAndCommit(did: did, device: device, capabilities: capabilities) }
         readTasks[did] = (id, task)
@@ -355,7 +349,6 @@ public final class DeviceController {
             return
         }
         guard let snapshot = snapshots[did] else { throw DeviceControlError.unavailable(did) }
-        if let reason = snapshot.lanReadingsRestriction { throw DeviceControlError.unsupported(reason) }
         if case .setLightBrightness(let number, let siid) = command {
             let channel = siid ?? snapshot.primaryPower?.siid ?? snapshot.capability("light", "brightness")?.siid
             guard snapshot.schema.category == "light", let channel,

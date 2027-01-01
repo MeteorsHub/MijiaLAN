@@ -85,7 +85,7 @@ public struct DeviceSchema: Codable, Equatable, Sendable {
     public static let bundledModels = [
         "dmaker.fan.p28", "zhimi.airpurifier.rma1", "yeelink.light.lamp4", "lumi.acpartner.mcn02",
         "chuangmi.plug.m3", "cuco.plug.v3", "careli.fryer.maf07c", "chunmi.cooker.cmwy3",
-        "chunmi.health_pot.a1", "chunmi.juicer.a1",
+        "chunmi.health_pot.a1", "chunmi.juicer.a1", "dooya.motor.dc1545",
     ]
     public var coreSpec: MiotDeviceSpec? {
         guard let data = try? JSONEncoder().encode(self) else { return nil }
@@ -135,15 +135,19 @@ public struct DeviceCapability: Equatable, Sendable, Identifiable {
         options.isEmpty || options.contains { Double($0.value) == value.doubleValue }
     }
 
+    private var isAllowed: Bool {
+        DeviceLANPolicy.allowsCapability(model: model, kind: kind, siid: siid, iid: iid, inputs: inputs, outputs: outputs)
+    }
+
     public func validated(_ value: JSONValue) throws -> JSONValue {
-        if let reason = DeviceLANPolicy.restriction(for: model) { throw DeviceControlError.unsupported(reason) }
+        guard isAllowed else { throw DeviceControlError.unsupported(title) }
         return try validate(value, enforceStep: true)
     }
 
     /// Sensor samples may be finer than the writable step. Types, bounds and enums still apply.
     /// Never coerce numeric strings or 0/1 into booleans when accepting device telemetry.
     public func validatedReading(_ value: JSONValue) throws -> JSONValue {
-        if let reason = DeviceLANPolicy.restriction(for: model) { throw DeviceControlError.unsupported(reason) }
+        guard isAllowed else { throw DeviceControlError.unsupported(title) }
         if isNumeric, case .number = value {
             return try validate(value, enforceStep: format != "float")
         }
@@ -175,13 +179,6 @@ public struct DeviceCapability: Equatable, Sendable, Identifiable {
 
     /// A malformed property remains diagnosable and cannot supply a confirmed state to a bridge.
     public func checkedReading(_ reading: DeviceReading) -> DeviceReading {
-        if let reason = DeviceLANPolicy.restriction(for: model) {
-            var paused = reading
-            paused.rawValue = reading.rawValue ?? reading.value
-            paused.value = nil
-            paused.error = reading.error ?? reason
-            return paused
-        }
         guard reading.isAvailable, let value = reading.value else { return reading }
         do {
             _ = try validatedReading(value)
@@ -206,7 +203,6 @@ public struct DeviceCapability: Equatable, Sendable, Identifiable {
     }
 
     public func formatted(_ value: JSONValue?) -> String {
-        if !DeviceLANPolicy.allowsPropertyRequests(for: model) { return DeviceLANPolicy.unverifiedReadingsTitle }
         guard let value else { return L10n.tr("尚无读数", "No Reading") }
         if let n = value.doubleValue {
             if let option = options.first(where: { Double($0.value) == n }) {
@@ -280,8 +276,7 @@ public struct DeviceSnapshot: Equatable, Sendable, Identifiable {
     }
     public var id: String { device.did }
     public var isOnline: Bool { health.state == .online }
-    public var lanReadingsRestriction: String? { DeviceLANPolicy.restriction(for: device.model) }
-    public var controls: [DeviceCapability] { DeviceLANPolicy.allowsPropertyRequests(for: device.model) ? capabilities.filter { $0.control != .unsupported && $0.control != .reading } : [] }
+    public var controls: [DeviceCapability] { capabilities.filter { $0.control != .unsupported && $0.control != .reading } }
     public var primaryPower: DeviceCapability? {
         capability(schema.category, "on") ?? (schema.category == "outlet" ? capability("switch", "on") : nil)
     }
@@ -289,26 +284,20 @@ public struct DeviceSnapshot: Equatable, Sendable, Identifiable {
         capabilities.first { $0.kind == .property && $0.service == service && $0.name == name }
     }
     public func value(_ id: String) -> JSONValue? {
-        guard DeviceLANPolicy.allowsPropertyRequests(for: device.model), readings[id]?.isAvailable == true else { return nil }
+        guard readings[id]?.isAvailable == true else { return nil }
         return readings[id]?.value
     }
     public func value(_ service: String, _ name: String) -> JSONValue? {
         capability(service, name).flatMap { value($0.id) }
     }
     public func controlValue(_ c: DeviceCapability) -> JSONValue? {
-        guard DeviceLANPolicy.allowsPropertyRequests(for: device.model) else { return nil }
         return c.prepared ? prepared[c.id] : value(c.id)
     }
 
     /// An observed read failure disables only its corresponding control until it can be confirmed again.
     public func controlUnavailableReason(_ c: DeviceCapability) -> String? {
-        if let reason = lanReadingsRestriction { return reason }
         guard !c.prepared, c.kind == .property else { return nil }
         if c.readable, let error = readings[c.id]?.error { return error }
-        if device.model == "dooya.motor.dc1545", c.siid == 2, c.name == "motor-control",
-           (value("motor-controller", "status") == nil || value("motor-controller", "current-position") == nil) {
-            return L10n.tr("尚无法确认卷帘状态，请先完成只读诊断", "Curtain state is unconfirmed. Complete read-only diagnostics first.")
-        }
         return nil
     }
 
@@ -433,11 +422,6 @@ public enum DeviceCapabilityCatalog {
                     // A current-state field is not a future cooking parameter.
                     writable = false; control = .reading
                 }
-                if let reason = DeviceLANPolicy.restriction(for: model) {
-                    writable = false
-                    control = readable ? .reading : .unsupported
-                    limitation = reason
-                }
                 result.append(DeviceCapability(
                     id: DeviceCapability.propertyID(service.iid, p.iid), model: model, specification: schema.type, declaredAccess: p.access, kind: .property, siid: service.iid, iid: p.iid,
                     service: service.name, name: p.name, title: title, format: p.format, readable: readable,
@@ -454,7 +438,7 @@ public enum DeviceCapabilityCatalog {
                 specific[DeviceCapability.actionID(service.iid, a.iid)] = comment
                 // A legacy device runs only the actions its profile maps to methods.
                 let reachable = legacy.map { $0.action(siid: service.iid, aiid: a.iid) != nil } ?? true
-                let supported = DeviceLANPolicy.allowsPropertyRequests(for: model) && reachable && (actionNames.contains(a.name) && service.name == schema.category
+                let supported = reachable && (actionNames.contains(a.name) && service.name == schema.category
                     || schema.category == "vacuum" && VacuumStatus.isSupported(a, service: service.name))
                 result.append(DeviceCapability(
                     id: DeviceCapability.actionID(service.iid, a.iid), model: model, specification: schema.type, kind: .action, siid: service.iid, iid: a.iid,

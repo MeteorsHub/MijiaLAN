@@ -16,7 +16,7 @@ struct MatterRPCTests {
     @Test("Reviewed device families expose standard or genuine power-only primary endpoints", arguments: DeviceSchema.bundledModels)
     func supportedModels(_ model: String) throws {
         let s = try snapshot(model)
-        let expected = ["light", "outlet", "fan", "air-purifier", "air-conditioner"].contains(s.schema.category)
+        let expected = ["light", "outlet", "fan", "air-purifier", "air-conditioner", "motor-controller"].contains(s.schema.category)
         #expect(MatterRPC.devices([s]).contains { $0.did == "123" } == expected)
         #expect(MatterRPC.devices([s]).allSatisfy { !$0.did.isEmpty })
     }
@@ -60,7 +60,7 @@ struct MatterRPCTests {
             LocalDevice(did: "2", name: "Curtain", model: CurtainValidationSession.model, host: "192.0.2.2", token: "test-only", specType: CurtainValidationSession.specification),
             LocalDevice(did: "3", name: "Unknown", model: "unknown.test", host: "192.0.2.3", token: "test-only")])
         let bounded = MatterRPC.pollingConfiguration(config)
-        #expect(bounded.devices.map(\.did) == ["1"])
+        #expect(bounded.devices.map(\.did) == ["1", "2"])
         #expect(bounded.devices[0] == config.devices[0])
         #expect(config.devices.count == 3)
     }

@@ -23,7 +23,6 @@ public actor MiioClient {
     private var ended = false
     private var diagnosticModel: String?
 
-    private var propertyRequestRestriction: String?
     private var deviceID: UInt32?
     private var clock: (stamp: UInt32, at: Duration)?
     private var helloAnchor: (stamp: UInt32, at: Duration)?
@@ -67,13 +66,12 @@ public actor MiioClient {
         self.eventIdentifier = eventIdentifier ?? events?.identifier(forHost: host) ?? UUID().uuidString
         self.port = port
         self.token = token
-        let selected = policy ?? (knownModel == CurtainValidationSession.model ? .revised : .legacy)
+        let selected = policy ?? .legacy
         self.policy = selected; self.time = time; self.expectedDeviceID = expectedDeviceID
         self.diagnosticModel = knownModel
         self.transport = transport.sessionTransport(policy: selected.socket)
         self.timeout = timeout
         self.retries = max(0, retries)
-        self.propertyRequestRestriction = knownModel.flatMap { DeviceLANPolicy.restriction(for: $0) }
         var opening = MiioPacketDiagnostics(); opening.client = diagnosticClientID; opening.policy = selected
         events?.record(self.eventIdentifier, source: .startup, stage: .idle, outcome: .noPacket, reason: .configuration, packet: opening)
     }
@@ -147,9 +145,9 @@ public actor MiioClient {
             events?.record(eventIdentifier, operation: operation, source: source, stage: .finished, outcome: .received, kind: kind)
             return result
         } catch {
-            let blocked = propertyRequestRestriction != nil && method != "miIO.info"
+            let blocked = !allowsProperties(method, params: params)
             events?.record(eventIdentifier, operation: operation, source: source, stage: stage, outcome: blocked ? .noPacket : .paused,
-                           reason: blocked ? .manualOnly : DeviceEventLog.reason(error), code: DeviceEventLog.code(error), kind: kind)
+                           reason: blocked ? .configuration : DeviceEventLog.reason(error), code: DeviceEventLog.code(error), kind: kind)
             throw error
         }
     }
@@ -172,7 +170,7 @@ public actor MiioClient {
         return id
     }
 
-    // Only dedicated curtain sessions can use these typed operations; generic routes remain locked.
+    // Typed packet operations for explicit curtain diagnostics.
     enum CurtainRequest: Sendable {
         case info
         case read(did: String, confirmation: Bool)
@@ -232,8 +230,8 @@ public actor MiioClient {
         queueWaitMilliseconds = Self.milliseconds(time.now() - enqueuedAt)
         guard !ended else { throw CancellationError() }
         if validation, validationCheck?() != true { throw DeviceControlError.wrongDevice }
-        if !validation, let reason = propertyRequestRestriction, method != "miIO.info" {
-            throw DeviceControlError.unsupported(reason)
+        if !validation, !allowsProperties(method, params: params) {
+            throw DeviceControlError.unsupported("2.5")
         }
         try Task.checkCancellation()
         var lastError: any Error = MiioError.timeout
@@ -250,8 +248,7 @@ public actor MiioClient {
                 }
                 try Task.checkCancellation()
                 let result = try await send(method, params: params, timeout: timeout ?? self.timeout, strictResponse: validation, wire: wire)
-                if method == "miIO.info", let model = result["model"]?.stringValue,
-                   let reason = DeviceLANPolicy.restriction(for: model) { propertyRequestRestriction = reason; diagnosticModel = model }
+                if method == "miIO.info", let model = result["model"]?.stringValue { diagnosticModel = model }
                 return result
             } catch MiioError.timeout {
                 lastError = MiioError.timeout
@@ -263,6 +260,14 @@ public actor MiioClient {
         }
         if helloAnswered, case MiioError.timeout = lastError { throw MiioError.noEncryptedReply }
         throw lastError
+    }
+
+    private func allowsProperties(_ method: String, params: JSONValue) -> Bool {
+        guard let model = diagnosticModel, method == "get_properties" || method == "set_properties" else { return true }
+        return (params.arrayValue ?? []).allSatisfy {
+            guard let siid = $0["siid"]?.integer, let piid = $0["piid"]?.integer else { return true }
+            return DeviceLANPolicy.allowsCapability(model: model, kind: .property, siid: siid, iid: piid)
+        }
     }
 
     private var needsHandshake: Bool {
@@ -323,7 +328,7 @@ public actor MiioClient {
             }
         }
         wire?(.checked(diagnostic))
-        if diagnosticModel == CurtainValidationSession.model, method == "get_properties" { logSafeRows(json["result"], diagnostic: diagnostic, wire: wire) }
+        if strictResponse, diagnosticModel == CurtainValidationSession.model, method == "get_properties" { logSafeRows(json["result"], diagnostic: diagnostic, wire: wire) }
         if strictResponse {
             guard header.deviceID == deviceID, json["id"] == .number(Double(id)) else {
                 throw MiioError.badResponse("Response identity mismatch")

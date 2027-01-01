@@ -90,7 +90,7 @@ private actor SnapshotTransport: MiioTransport {
         #expect(controller.snapshots[device.did]?.value("p:2:1") == .bool(false))
         #expect(controller.snapshots[device.did]?.commandReceipt?.confirmedAt != nil)
     }
-    @Test("Repeated Matter snapshots consume the shared cache without probing even an unexported curtain")
+    @Test("Repeated Matter snapshots consume the shared cache without probing a curtain")
     func noExtraPolls() async throws {
         let transport = SnapshotTransport()
         let config = LocalHomeConfig(devices: [
@@ -108,7 +108,7 @@ private actor SnapshotTransport: MiioTransport {
         for _ in 0..<8 {
             let devices = try await matter.handleRPC(method: "snapshot")
             #expect(devices.contains { $0.did == "1" })
-            #expect(!devices.contains { $0.did == "2" })
+            #expect(devices.contains { $0.did == "2" && $0.kind == "windowCovering" })
             #expect(devices.allSatisfy { !$0.reachable })
         }
         #expect(await transport.calls == 0)

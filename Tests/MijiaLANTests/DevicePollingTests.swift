@@ -88,7 +88,7 @@ private final class PollTime: @unchecked Sendable {
         await settle { time.deadlines == [.seconds(30)] }
         time.advance(.seconds(12))
         loop.setInterval(intervals.interval(panelVisible: true))
-        await settle { starts == [.zero, .seconds(12)] && time.deadlines == [.seconds(17)] }
+        await settle { time.deadlines == [.seconds(17)] }
         time.advance(.seconds(1)); loop.setInterval(intervals.interval(panelVisible: false))
         await settle { time.deadlines == [.seconds(42)] }
         time.advance(.seconds(2)); loop.setInterval(.seconds(4))
@@ -97,7 +97,7 @@ private final class PollTime: @unchecked Sendable {
         await settle { starts.count == 3 && time.deadlines == [.seconds(20)] }
         #expect(starts.last == .seconds(16))
     }
-    @Test("Capability provider drives DeviceController's single configurable round, including the verified curtain hook")
+    @Test("Capability provider drives DeviceController's single configurable round")
     func controllerWiring() async throws {
         let suite = "controller-cadence-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -106,23 +106,20 @@ private final class PollTime: @unchecked Sendable {
         let api = LANMiotAPI(config: { config }, transport: FakeMiioNetwork())
         let controller = DeviceController(api: api, config: { config }, pollingDefaults: defaults, pollingClock: time.clock)
         defer { controller.shutdown() }
-        var starts: [Duration] = []
-        controller.refreshCurtains = { starts.append(time.now) }
         let provider = CapabilityHomeProvider(controller: controller)
         let stream = provider.events()
         let subscriber = Task { for await _ in stream {} }
         defer { subscriber.cancel() }
-        await settle { starts == [.zero] && time.deadlines == [.seconds(30)] }
+        await settle { time.deadlines == [.seconds(30)] }
         time.advance(.seconds(12))
         await provider.setPollingContext(.init(panelVisible: true))
-        await settle { starts == [.zero, .seconds(12)] && time.deadlines == [.seconds(17)] }
+        await settle { time.deadlines == [.seconds(17)] }
         controller.setPollingIntervals(.init(foregroundSeconds: 9, backgroundSeconds: 60))
         await settle { time.deadlines == [.seconds(21)] }
         #expect(DevicePollingIntervals.load(from: defaults) == .init(foregroundSeconds: 9, backgroundSeconds: 60))
         await provider.setPollingContext(.init(panelVisible: false))
         await settle { time.deadlines == [.seconds(72)] }
         await provider.refreshNow() // Explicit refresh remains independent of the periodic wait.
-        #expect(starts == [.zero, .seconds(12), .seconds(12)])
         #expect(time.deadlines == [.seconds(72)])
         await api.shutdown()
     }

@@ -157,20 +157,24 @@ struct MatterAppliancePlanTests {
         #expect(!entries.contains { $0.bindings["on"] != nil })
     }
 
-    @Test("A managed covering is exported only from the explicitly provided driver cache, including offline placeholders")
-    func managedCovering() throws {
-        let s = try snapshot("dooya.motor.dc1545", model: CurtainValidationSession.model)
-        #expect(MatterDevicePlan.entries([s]).isEmpty)
-        let cache = MatterDevicePlan.Covering(position: 29, target: 34, movement: 1, reachable: true)
-        let entry = try #require(MatterDevicePlan.entries([s], managedCoverings: [s.id: cache]).first)
+    @Test("A covering keeps its Matter identity and uses the shared cache and device health")
+    func genericCovering() throws {
+        var s = try snapshot("dooya.motor.dc1545", model: CurtainValidationSession.model)
+        s.readings["p:2:2"] = DeviceReading(value: .number(2))
+        s.readings["p:2:3"] = DeviceReading(value: .number(29))
+        s.readings["p:2:4"] = DeviceReading(value: .number(34))
+        let entry = try #require(MatterDevicePlan.entries([s]).first)
         #expect(entry.device.kind == "windowCovering" && entry.device.reachable)
+        #expect(entry.device.did == s.id && entry.device.sourceID == s.id)
         #expect(entry.device.attributes["position"] == .number(29) && entry.device.attributes["targetPosition"] == .number(34))
-        #expect(entry.bindings.isEmpty)
-        let unknown = MatterDevicePlan.Covering(position: nil, movement: nil, reachable: false)
-        let missing = try #require(MatterDevicePlan.entries([s], managedCoverings: [s.id: unknown]).first)
-        #expect(!missing.device.reachable && missing.device.attributes["position"] == nil)
-        let invalid = MatterDevicePlan.Covering(position: 200, movement: 9, reachable: true)
-        #expect(MatterDevicePlan.entries([s], managedCoverings: [s.id: invalid]).first?.device.reachable == false)
+        #expect(entry.device.attributes["movement"] == .number(1))
+        #expect(entry.bindings["position"]?.id == "p:2:4")
+        #expect(entry.bindings["open"]?.id == "p:2:1" && entry.bindings["stop"]?.id == "p:2:1")
+        s.readings["p:2:3"] = DeviceReading(error: "timeout")
+        let missing = try #require(MatterDevicePlan.entries([s]).first)
+        #expect(missing.device.reachable && missing.device.attributes["position"] == nil)
+        s.health.state = .offline
+        #expect(MatterDevicePlan.entries([s]).first?.device.reachable == false)
         let data = try JSONEncoder().encode(entry.device)
         #expect(!String(decoding: data, as: UTF8.self).contains(s.device.token))
     }

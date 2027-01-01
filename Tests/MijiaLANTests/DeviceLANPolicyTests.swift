@@ -33,13 +33,13 @@ struct DeviceLANPolicyTests {
 
     @Test("Only the exact reported model is restricted, independently of connectivity")
     func exactModel() {
-        #expect(!DeviceLANPolicy.allowsPropertyRequests(for: "dooya.motor.dc1545"))
+        #expect(!DeviceLANPolicy.allowsCapability(model: "dooya.motor.dc1545", kind: .property, siid: 2, iid: 5))
         for model in ["dooya.motor.other", "dooya.curtain.c1", "xiaomi.feeder.pi2001", "xiaomi.derh.13l", "yeelink.light.lamp4"] {
-            #expect(DeviceLANPolicy.allowsPropertyRequests(for: model))
+            #expect(DeviceLANPolicy.allowsCapability(model: model, kind: .property, siid: 2, iid: 5))
         }
     }
 
-    @Test("Order-dependent code-zero values remain raw evidence, never trusted state or positions")
+    @Test("Order-dependent replies retain errors and follow ordinary per-attribute validation")
     func mixedResponses() throws {
         let url = try #require(Bundle.module.url(forResource: "dooya-order-dependent-readings-2026-11-06", withExtension: "json"))
         let corpus = try JSONDecoder().decode(Corpus.self, from: Data(contentsOf: url))
@@ -56,34 +56,33 @@ struct DeviceLANPolicyTests {
                 let incoming = DeviceReading(value: row.hasValue ? row.value : nil, code: row.code,
                     error: row.code == 0 ? nil : MiotPropertyStatus.description(row.code))
                 let checked = cap.checkedReading(incoming)
-                #expect(!checked.isAvailable)
                 #expect(checked.code == row.code)
-                #expect(checked.value == nil)
-                #expect(checked.rawValue == row.value)
+                if row.code != 0 || row.piid == 9 {
+                    #expect(!checked.isAvailable)
+                    #expect(checked.rawValue == row.value)
+                } else {
+                    #expect(checked.value == row.value)
+                }
                 snapshot.readings[id] = checked
             }
             #expect(snapshot.isOnline)
-            #expect(snapshot.controls.isEmpty)
-            for name in ["status", "current-position", "target-position", "fault"] {
-                #expect(snapshot.value("motor-controller", name) == nil)
-            }
-            #expect(snapshot.lanReadingsRestriction != nil)
+            #expect(snapshot.controls.contains { $0.id == "p:2:4" })
+            #expect(snapshot.value("motor-controller", "current-position") == nil)
         }
     }
 
-    @Test("Cached or injected values and write declarations cannot reopen controls")
+    @Test("Valid position and status use the generic readings and control rules")
     func staleState() throws {
         var snapshot = try snapshot()
         snapshot.readings["p:2:2"] = DeviceReading(value: .number(2), code: 0)
         snapshot.readings["p:2:3"] = DeviceReading(value: .number(50), code: 0)
         let status = try #require(snapshot.capabilitiesByID["p:2:2"])
-        #expect(snapshot.value(status.id) == nil)
-        #expect(status.formatted(.number(2)) == DeviceLANPolicy.unverifiedReadingsTitle)
-        #expect(throws: DeviceControlError.self) { try status.validatedReading(.number(2)) }
+        #expect(snapshot.value(status.id) == .number(2))
+        #expect(try status.validatedReading(.number(2)) == .number(2))
         let target = try #require(snapshot.capabilitiesByID["p:2:4"])
         #expect(target.declaredAccess.contains("write"))
-        #expect(!target.writable)
-        #expect(snapshot.controlUnavailableReason(target) != nil)
-        #expect(throws: DeviceControlError.self) { try target.validated(.number(50)) }
+        #expect(target.writable)
+        #expect(snapshot.controlUnavailableReason(target) == nil)
+        #expect(try target.validated(.number(50)) == .number(50))
     }
 }

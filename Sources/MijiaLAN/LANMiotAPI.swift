@@ -57,13 +57,6 @@ public actor LANMiotAPI: MiCloudAPI {
     private var configuredDevices: [LocalDevice]?
     private var isShutdown = false
     public nonisolated let curtainEvents: CurtainEventLog
-    private let curtainScheduler = CurtainRequestScheduler()
-    private var dailyCurtains: [String: (device: LocalDevice, lease: CurtainValidationLease, session: CurtainControlSession)] = [:]
-    private var dailyStarting: Set<String> = []
-    private var curtainStarting = false
-    private var curtainGeneration = UUID()
-    private var curtainSession: (id: UUID, device: LocalDevice, lease: CurtainValidationLease, session: CurtainValidationSession)?
-
     /// Properties MijiaCore does not ask for but the app shows (a climate device's swing and power draw). They are
     /// read in the same request as the rest of their device, so they cost no extra round trip.
     private var companions: [String: [MiotPropKey]] = [:]
@@ -129,106 +122,6 @@ public actor LANMiotAPI: MiCloudAPI {
         publishHealth()
     }
 
-    /// Session-only, one selected curtain. The ordinary property/control policy remains closed.
-    public func beginCurtainValidation(did: String) async throws -> CurtainValidationSession {
-        try await beginCurtainValidation(did: did, clock: CurtainValidationSession.Clock())
-    }
-
-    func beginCurtainValidation(did: String, clock: CurtainValidationSession.Clock) async throws -> CurtainValidationSession {
-        guard allowsDeviceWrites else { throw DeviceControlError.unsupported("Read-only App test") }
-        guard !isShutdown, !curtainStarting, dailyCurtains.isEmpty, dailyStarting.isEmpty else { throw DeviceControlError.busy }
-        let device = try localDevice(forDid: did)
-        guard device.model == CurtainValidationSession.model, device.specType == CurtainValidationSession.specification else {
-            throw DeviceControlError.unsupported("Curtain model/specification")
-        }
-        curtainStarting = true
-        defer { curtainStarting = false }
-        let generation = UUID()
-        curtainGeneration = generation
-        let previous = curtainSession
-        curtainSession = nil
-        previous?.lease.invalidate()
-        if let previous { await previous.session.end(); clients[previous.device.did] = nil }
-        // Cancel automatic metadata probes for all curtains before the selected session starts.
-        // Keep them suspended for this API lifetime, including when validation pauses or is disabled.
-        configuredDevices = nil
-        synchronizeConfiguration()
-        for existing in clients.values where existing.device.model == CurtainValidationSession.model {
-            try await existing.client.waitUntilIdle()
-        }
-        try Task.checkCancellation()
-        guard curtainGeneration == generation, !isShutdown,
-              config().devices.contains(where: { ProbeScheduler.sameEndpoint($0, device) && $0.specType == device.specType }) else {
-            throw DeviceControlError.wrongDevice
-        }
-        let lease = CurtainValidationLease()
-        let source = config
-        let session = CurtainValidationSession(device: device, client: client(for: device), clock: clock, isCurrent: {
-            lease.isValid && source().devices.contains { ProbeScheduler.sameEndpoint($0, device) && $0.specType == device.specType }
-        }, onInfo: { [weak self] in await self?.curtainInfoReceived(device: device, generation: generation) })
-        curtainSession = (generation, device, lease, session)
-        return session
-    }
-
-    /// App controls are opt-in; unified read-only polling uses this same verified per-device session.
-    public func beginCurtainControl(did: String) async throws -> CurtainControlSession {
-        try await beginCurtainControl(did: did, scheduler: curtainScheduler, clock: .init())
-    }
-    func beginCurtainControl(did: String, scheduler: CurtainRequestScheduler, clock: CurtainValidationSession.Clock) async throws -> CurtainControlSession {
-        guard !isShutdown, curtainSession == nil, !curtainStarting, !dailyStarting.contains(did) else { throw DeviceControlError.busy }
-        let device = try localDevice(forDid: did)
-        guard device.model == CurtainValidationSession.model, device.specType == CurtainValidationSession.specification else {
-            throw DeviceControlError.unsupported("Curtain model/specification")
-        }
-        if let existing = dailyCurtains[did], ProbeScheduler.sameEndpoint(existing.device, device), existing.device.specType == device.specType {
-            return existing.session
-        }
-        dailyStarting.insert(did)
-        defer { dailyStarting.remove(did) }
-        configuredDevices = nil
-        synchronizeConfiguration()
-        // Quiesce legacy metadata paths before any managed session can send packets.
-        for existing in clients.values where existing.device.model == CurtainValidationSession.model {
-            try await existing.client.waitUntilIdle()
-        }
-        try Task.checkCancellation()
-        guard !isShutdown, config().devices.contains(where: { ProbeScheduler.sameEndpoint($0, device) && $0.specType == device.specType }) else {
-            throw DeviceControlError.wrongDevice
-        }
-        let lease = CurtainValidationLease(), source = config
-        let session = CurtainControlSession(device: device, client: client(for: device), scheduler: scheduler, clock: clock, isCurrent: {
-            lease.isValid && source().devices.contains { ProbeScheduler.sameEndpoint($0, device) && $0.specType == device.specType }
-        }, onInfo: { [weak self] in await self?.dailyCurtainInfoReceived(device) }, journal: curtainEvents, allowWrites: allowsDeviceWrites, automaticRecovery: true)
-        dailyCurtains[did] = (device, lease, session)
-        return session
-    }
-    public func endCurtainControl(did: String) async {
-        guard let previous = dailyCurtains.removeValue(forKey: did) else { return }
-        previous.lease.invalidate()
-        await previous.session.end()
-        clients[did] = nil
-    }
-    private func dailyCurtainInfoReceived(_ device: LocalDevice) {
-        guard !isShutdown, let active = dailyCurtains[device.did], active.lease.isValid,
-              ProbeScheduler.sameEndpoint(active.device, device) else { return }
-        record(device.did, .online, error: nil); publishHealth()
-    }
-
-    public func endCurtainValidation() async {
-        curtainGeneration = UUID()
-        let previous = curtainSession
-        curtainSession = nil
-        previous?.lease.invalidate()
-        if let previous { await previous.session.end(); clients[previous.device.did] = nil }
-    }
-
-    private func curtainInfoReceived(device: LocalDevice, generation: UUID) {
-        guard curtainSession?.id == generation, !isShutdown,
-              config().devices.contains(where: { ProbeScheduler.sameEndpoint($0, device) }) else { return }
-        record(device.did, .online, error: nil)
-        publishHealth()
-    }
-
     /// An explicit UI retry probes this device immediately, independently of the background retry interval.
     public func retryDevice(did: String) async {
         guard !isShutdown else { return }
@@ -255,8 +148,7 @@ public actor LANMiotAPI: MiCloudAPI {
 
     /// The last value actually read from the device, companions included.
     public func latestValue(_ key: MiotPropKey) -> JSONValue? {
-        guard let device = config().devices.first(where: { $0.did == key.did }),
-              DeviceLANPolicy.allowsPropertyRequests(for: device.model) else { return nil }
+        guard config().devices.contains(where: { $0.did == key.did }) else { return nil }
         return latest[key]
     }
 
@@ -297,11 +189,13 @@ public actor LANMiotAPI: MiCloudAPI {
         var values: [MiotPropKey: JSONValue] = [:]
         await withTaskGroup(of: (LocalDevice, MiioClient, Result<[MiotPropKey: JSONValue], any Error>).self) { group in
             for (did, keys) in byDid {
-                guard let device = devices[did], DeviceLANPolicy.allowsPropertyRequests(for: device.model) else { continue }
+                guard let device = devices[did] else { continue }
                 let client = client(for: device)
                 let legacy = legacyProfile(for: device)
                 let extra = (companions[did] ?? []).filter { !requested.contains($0) }
-                let props = (keys + extra).map { (siid: $0.siid, piid: $0.piid) }
+                let props = (keys + extra).filter { DeviceLANPolicy.allowsCapability(model: device.model, kind: .property, siid: $0.siid, iid: $0.piid) }
+                    .map { (siid: $0.siid, piid: $0.piid) }
+                guard !props.isEmpty else { continue }
                 group.addTask {
                     do {
                         let fresh = if let legacy {
@@ -335,9 +229,11 @@ public actor LANMiotAPI: MiCloudAPI {
     public func setProps(_ writes: [MiotPropWrite]) async throws {
         guard allowsDeviceWrites else { throw DeviceControlError.unsupported("Read-only App test") }
         // Validate the entire batch before any device receives a write.
-        for did in Set(writes.map(\.did)) {
-            let device = try localDevice(forDid: did)
-            if let reason = DeviceLANPolicy.restriction(for: device.model) { throw DeviceControlError.unsupported(reason) }
+        for write in writes {
+            let device = try localDevice(forDid: write.did)
+            guard DeviceLANPolicy.allowsCapability(model: device.model, kind: .property, siid: write.siid, iid: write.piid) else {
+                throw DeviceControlError.unsupported("2.5")
+            }
         }
         for (did, group) in Dictionary(grouping: writes, by: \.did) {
             let (device, client) = try client(forDid: did)
@@ -362,7 +258,6 @@ public actor LANMiotAPI: MiCloudAPI {
     public func action(_ call: MiotActionCall) async throws {
         guard allowsDeviceWrites else { throw DeviceControlError.unsupported("Read-only App test") }
         let device = try localDevice(forDid: call.did)
-        if let reason = DeviceLANPolicy.restriction(for: device.model) { throw DeviceControlError.unsupported(reason) }
         let client = client(for: device)
         do {
             if let legacy = legacyProfile(for: device) {
@@ -398,14 +293,11 @@ public actor LANMiotAPI: MiCloudAPI {
         var endpoint: (LocalDevice, MiioClient)?
         do {
             let device = try localDevice(forDid: did)
-            if let reason = DeviceLANPolicy.restriction(for: device.model) {
-                return Dictionary(uniqueKeysWithValues: capabilities.filter(\.readable).map {
-                    ($0.id, DeviceReading(error: reason))
-                })
-            }
             let client = client(for: device)
             endpoint = (device, client)
-            let props = capabilities.filter { $0.readable }.map { (siid: $0.siid, piid: $0.iid) }
+            let props = capabilities.filter { $0.readable && DeviceLANPolicy.allowsCapability(model: device.model, kind: $0.kind, siid: $0.siid, iid: $0.iid) }
+                .map { (siid: $0.siid, piid: $0.iid) }
+            guard !props.isEmpty else { return [:] }
             let readings: [MiotPropKey: DeviceReading]
             if let legacy = legacyProfile(for: device) {
                 let values = try await client.getProperties(did: did, props, legacy: legacy)
@@ -441,7 +333,7 @@ public actor LANMiotAPI: MiCloudAPI {
             consecutiveFailures[device.did] = 0
         }
         let client = MiioClient(host: device.host, token: MiioToken.parse(device.token) ?? Data(),
-                                port: port, transport: transport, timeout: commandTimeout, retries: 1, knownModel: device.model, events: curtainEvents, eventIdentifier: device.did, expectedDeviceID: device.model == CurtainValidationSession.model ? UInt32(device.did) : nil)
+                                port: port, transport: transport, timeout: commandTimeout, retries: 1, knownModel: device.model, events: curtainEvents, eventIdentifier: device.did)
         clients[device.did] = (device, client)
         return client
     }
@@ -523,20 +415,6 @@ public actor LANMiotAPI: MiCloudAPI {
         for old in configuredDevices ?? [] where !devices.contains(where: { ProbeScheduler.sameEndpoint($0, old) }) {
             resumeProbeWaiters(old.did)
         }
-        if let active = curtainSession, !devices.contains(where: { ProbeScheduler.sameEndpoint($0, active.device) && $0.specType == active.device.specType }) {
-            active.lease.invalidate()
-            curtainSession = nil
-            curtainGeneration = UUID()
-            Task { await active.session.end() }
-        }
-        for (did, active) in dailyCurtains where !devices.contains(where: { ProbeScheduler.sameEndpoint($0, active.device) && $0.specType == active.device.specType }) {
-            active.lease.invalidate()
-            dailyCurtains[did] = nil
-            Task { await active.session.end() }
-        }
-        for device in devices where device.model == CurtainValidationSession.model {
-            curtainEvents.record(device.did, source: .legacyProbe, stage: .idle, outcome: .noPacket, reason: .configuration)
-        }
         curtainEvents.registerDevices(devices)
         configuredDevices = devices
         let known = Set(devices.map(\.did))
@@ -547,7 +425,7 @@ public actor LANMiotAPI: MiCloudAPI {
         }
         health = health.filter { known.contains($0.key) }
         latest = latest.filter { known.contains($0.key.did) && clients[$0.key.did] != nil }
-        for id in probes.configure(devices.filter { $0.model != CurtainValidationSession.model }) { cancelProbe(id) }
+        for id in probes.configure(devices) { cancelProbe(id) }
     }
 
     private func isCurrent(_ device: LocalDevice, client: MiioClient) -> Bool {
@@ -637,18 +515,6 @@ public actor LANMiotAPI: MiCloudAPI {
     }
 
     public func shutdown() {
-        for active in dailyCurtains.values {
-            active.lease.invalidate()
-            Task { await active.session.end() }
-        }
-        dailyCurtains = [:]
-        if let active = curtainSession {
-            active.lease.invalidate()
-            curtainSession = nil
-            Task { await active.session.end() }
-        }
-        curtainGeneration = UUID()
-
         isShutdown = true
         probeTimer?.cancel(); probeTimer = nil; timerDeadline = nil
         for task in probeTasks.values { task.cancel() }; probeTasks = [:]
