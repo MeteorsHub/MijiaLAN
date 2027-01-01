@@ -16,7 +16,7 @@ struct MatterPlatformTests {
         let config = LocalHomeConfig(devices: [LocalDevice(did: "1", name: "Purifier", model: "zhimi.airpurifier.rma1",
             host: "192.0.2.1", token: String(repeating: "0", count: 32))])
         let network = MatterSelectionNoNetwork()
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let catalog = DeviceController(api: api, config: { config })
         let bridge = MatterBridgeController(defaults: defaults, ephemeral: true)
         bridge.attach(catalog)
@@ -85,7 +85,7 @@ struct MatterJournalIntegrationTests {
         let config = LocalHomeConfig(devices: [LocalDevice(did: "private-fixture", name: "Private name", model: "zhimi.airpurifier.rma1", host: "192.0.2.1", token: String(repeating: "0", count: 32))])
         let journal = MatterJournal(file: nil)
         let network = MatterSelectionNoNetwork()
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let catalog = DeviceController(api: api, config: { config })
         let bridge = MatterBridgeController(defaults: defaults, ephemeral: true, journal: journal, makeProcess: { _ in
             let child = Process()

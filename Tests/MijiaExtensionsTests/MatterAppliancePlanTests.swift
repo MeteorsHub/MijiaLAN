@@ -185,7 +185,7 @@ struct MatterAppliancePlanTests {
         var s = try snapshot("iot.tow_w.jd015", model: "test.generic.heater")
         s.schema.type += ":matter-test-\(UUID().uuidString)"
         s.device.specType = s.schema.type
-        let folder = LocalHomeProvider.specCacheDirectory.appendingPathComponent("instances")
+        let folder = TestSpecs.cacheDirectory.appendingPathComponent("instances")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(s.schema.type.replacingOccurrences(of: ":", with: "_") + ".json")
         try JSONEncoder().encode(s.schema).write(to: url)
@@ -195,7 +195,7 @@ struct MatterAppliancePlanTests {
             props: ["2.1": .bool(true), "2.2": .number(0), "2.3": .number(3), "2.4": .number(0), "2.5": .number(65), "2.6": .number(59)])
         fake.model = s.device.model
         let config = LocalHomeConfig(devices: [s.device])
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let controller = DeviceController(api: api, config: { config })
         defer { controller.shutdown() }
         await controller.refreshNow()
@@ -214,7 +214,7 @@ struct MatterAppliancePlanTests {
         var s = try snapshot("giot.heater.v13daf", model: "test.generic.grouped-heater")
         s.schema.type += ":group-test-\(UUID().uuidString)"
         s.device.specType = s.schema.type
-        let folder = LocalHomeProvider.specCacheDirectory.appendingPathComponent("instances")
+        let folder = TestSpecs.cacheDirectory.appendingPathComponent("instances")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(s.schema.type.replacingOccurrences(of: ":", with: "_") + ".json")
         try JSONEncoder().encode(s.schema).write(to: url)
@@ -224,7 +224,7 @@ struct MatterAppliancePlanTests {
             props: ["2.1": .bool(false), "2.2": .number(0), "2.3": .number(8), "3.1": .bool(true), "3.2": .number(4)])
         fake.model = s.device.model
         let config = LocalHomeConfig(devices: [s.device])
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let controller = DeviceController(api: api, config: { config })
         defer { controller.shutdown() }
         await controller.refreshNow()

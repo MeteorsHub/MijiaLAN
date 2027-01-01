@@ -38,7 +38,7 @@ struct DevicePatchTests {
     @MainActor func curtainWire() async throws {
         let network = PatchNetwork(model: Self.curtain)
         let config = LocalHomeConfig(devices: [LocalDevice(did: "123", name: "Curtain", model: Self.curtain, host: "192.0.2.1", token: Self.token)])
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let blocked = MiotPropKey(did: "123", siid: 2, piid: 5), position = MiotPropKey(did: "123", siid: 2, piid: 3)
         _ = try await api.getProps([blocked, position])
         _ = try await api.getProps([blocked])
@@ -87,7 +87,7 @@ struct DevicePatchTests {
     func ceilingWire() async throws {
         let network = PatchNetwork(model: Self.ceiling)
         let config = LocalHomeConfig(devices: [LocalDevice(did: "123", name: "Ceiling", model: Self.ceiling, host: "192.0.2.1", token: Self.token)])
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let brightness = MiotPropKey(did: "123", siid: 2, piid: 2)
         #expect(try await api.getProps([brightness]) == [brightness: .number(5)])
         try await api.setProps([MiotPropWrite(did: "123", siid: 2, piid: 4, value: .number(2))])

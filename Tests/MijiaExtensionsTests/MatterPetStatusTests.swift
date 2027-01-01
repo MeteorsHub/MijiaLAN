@@ -108,13 +108,13 @@ struct MatterPetStatusTests {
                 }
             }
             s.device.specType = s.schema.type
-            let folder = LocalHomeProvider.specCacheDirectory.appendingPathComponent("instances")
+            let folder = TestSpecs.cacheDirectory.appendingPathComponent("instances")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent(s.schema.type.replacingOccurrences(of: ":", with: "_") + ".json")
             try JSONEncoder().encode(s.schema).write(to: file)
             defer { try? FileManager.default.removeItem(at: file) }
             let config = LocalHomeConfig(devices: [s.device]), network = PetNoNetwork()
-            let api = LANMiotAPI(config: { config }, transport: network)
+            let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
             let controller = DeviceController(api: api, config: { config })
             defer { controller.shutdown() }
             #expect(MatterDevicePlan.entries(Array(controller.snapshots.values)).first?.bindings[kind]?.writable == true)

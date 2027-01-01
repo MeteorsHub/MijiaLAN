@@ -26,7 +26,7 @@ private actor SnapshotTransport: MiioTransport {
         defaults.set(["existing-exclusion"], forKey: "matter.excluded")
         var devices: [LocalDevice] = [], cacheFiles: [URL] = []
         defer { for file in cacheFiles { try? FileManager.default.removeItem(at: file) } }
-        let folder = LocalHomeProvider.specCacheDirectory.appendingPathComponent("instances")
+        let folder = TestSpecs.cacheDirectory.appendingPathComponent("instances")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (model, service, piid, property, format, options) in [
             ("xiaomi.pet_waterer.70m2", "pet-drinking-fountain", 10, "water-shortage-status", "bool", ""),
@@ -41,7 +41,7 @@ private actor SnapshotTransport: MiioTransport {
             devices.append(LocalDevice(did: model, name: model, model: model, host: model, token: String(repeating: "0", count: 32), specType: type))
         }
         let config = LocalHomeConfig(devices: devices), network = PetCacheTransport()
-        let api = LANMiotAPI(config: { config }, transport: network)
+        let api = LANMiotAPI(config: { config }, transport: network, specs: TestSpecs.archive)
         let controller = DeviceController(api: api, config: { config })
         let bridge = MatterBridgeController(defaults: defaults, ephemeral: true)
         bridge.attach(controller)
@@ -76,7 +76,7 @@ private actor SnapshotTransport: MiioTransport {
         defer { defaults.removePersistentDomain(forName: suite) }
         let device = LocalDevice(did: "123", name: "Lamp", model: "yeelink.light.lamp4", host: "192.0.2.1", token: String(repeating: "0", count: 32))
         let config = LocalHomeConfig(devices: [device]), transport = CacheControlTransport()
-        let api = LANMiotAPI(config: { config }, transport: transport)
+        let api = LANMiotAPI(config: { config }, transport: transport, specs: TestSpecs.archive)
         let controller = DeviceController(api: api, config: { config })
         let matter = MatterBridgeController(defaults: defaults, ephemeral: true)
         matter.attach(controller)
@@ -96,7 +96,7 @@ private actor SnapshotTransport: MiioTransport {
         let config = LocalHomeConfig(devices: [
             LocalDevice(did: "1", name: "Light", model: "yeelink.light.lamp4", host: "192.0.2.1", token: String(repeating: "0", count: 32)),
             LocalDevice(did: "2", name: "Curtain", model: "dooya.motor.dc1545", host: "192.0.2.2", token: String(repeating: "0", count: 32))])
-        let api = LANMiotAPI(config: { config }, transport: transport)
+        let api = LANMiotAPI(config: { config }, transport: transport, specs: TestSpecs.archive)
         let controller = DeviceController(api: api, config: { config })
         let suite = "matter-cache-test-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -82,7 +82,7 @@ private actor ResetNoNetwork: MiioTransport {
         let children = Children(), transport = ResetNoNetwork()
         let device = LocalDevice(did: "1", name: "Mock", model: "yeelink.light.lamp4", host: "192.0.2.1", token: String(repeating: "0", count: 32))
         let config = LocalHomeConfig(devices: [device])
-        let api = LANMiotAPI(config: { config }, transport: transport)
+        let api = LANMiotAPI(config: { config }, transport: transport, specs: TestSpecs.archive)
         let catalog = DeviceController(api: api, config: { config })
         let bridge = MatterBridgeController(defaults: defaults, storageDirectory: storage,
             resetTimeouts: .init(exit: exitBudget, ready: .seconds(20)), makeProcess: { storage in
